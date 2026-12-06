@@ -639,7 +639,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       guardName?: string,
       notes?: string
     ): Promise<Payment> => {
-      const id = makeId('pay');
+      const id = invoice.id;
       const ownerId = user?.uid || DEMO_OWNER_ID;
       const seq = String(payments.length + 1).padStart(3, '0');
       const payment: Payment = {
