@@ -276,7 +276,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="pt-6 grid grid-cols-6 gap-3 sm:gap-5 items-end h-56">
+          <div className="pt-6 grid grid-cols-6 gap-1 sm:gap-5 items-end h-56">
             {monthlyCashflow.map((item) => {
               const incHeight = Math.round((item.pemasukan / maxSeriesValue) * 145);
               const expHeight = Math.round((item.pengeluaran / maxSeriesValue) * 145);
@@ -286,18 +286,25 @@ export default function DashboardPage() {
                     <div
                       title={`Pemasukan ${item.month}: ${formatRupiah(item.pemasukan)}`}
                       style={{ height: `${incHeight}px` }}
-                      className="w-4 sm:w-6 bg-[#0B1E3B] rounded-t-sm transition-all"
+                      className="w-2.5 sm:w-6 bg-[#0B1E3B] rounded-t-sm transition-all"
                     />
                     <div
                       title={`Pengeluaran ${item.month}: ${formatRupiah(item.pengeluaran)}`}
                       style={{ height: `${expHeight}px` }}
-                      className="w-4 sm:w-6 bg-slate-300 rounded-t-sm transition-all"
+                      className="w-2.5 sm:w-6 bg-slate-300 rounded-t-sm transition-all"
                     />
                   </div>
                   <span className="text-xs font-medium text-slate-600">{item.month}</span>
                 </div>
               );
             })}
+          </div>
+          <div className="mt-4 border-t border-slate-100 pt-3 space-y-2 text-xs"><div className="grid grid-cols-[auto_1fr_1fr] gap-2 font-semibold"><span className="w-8">Bulan</span><span className="text-right">Pemasukan</span><span className="text-right">Pengeluaran</span></div>
+            {monthlyCashflow.map(item => <div key={item.month} className="grid grid-cols-[auto_1fr_1fr] gap-2 items-center">
+              <span className="text-slate-600 w-8">{item.month}</span>
+              <span className="text-right text-slate-900 break-words" aria-label="Pemasukan">{formatRupiah(item.pemasukan)}</span>
+              <span className="text-right text-slate-500 break-words" aria-label="Pengeluaran">{formatRupiah(item.pengeluaran)}</span>
+            </div>)}
           </div>
         </div>
 
