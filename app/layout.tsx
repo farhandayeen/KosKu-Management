@@ -1,21 +1,8 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { AppErrorBoundary } from '@/components/AppErrorBoundary';
 import { KosKuProvider } from '@/components/KosKuProvider';
 import { DashboardShell } from '@/components/DashboardShell';
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-plus-jakarta',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-jetbrains-mono',
-});
 
 export const metadata: Metadata = {
   title: 'KosKu — Manajemen Kos & Properti SaaS',
@@ -37,7 +24,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+    <html lang="id">
       <body suppressHydrationWarning className="min-h-screen bg-slate-50 text-slate-900">
         <AppErrorBoundary>
           <KosKuProvider>
