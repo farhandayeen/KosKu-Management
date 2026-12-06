@@ -595,7 +595,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
           roomId: c.roomId,
           tenantId: c.tenantId,
           contractId: c.id,
-          invoiceNumber: `INV/2026/${seq}`,
+          invoiceNumber: `INV/${dueDate.slice(0, 4)}/${seq}`,
           period: clampStr(period, 30),
           dueDate,
           roomAmount: c.monthlyRent,
@@ -609,15 +609,18 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         try {
           const batch = writeBatch(db);
           for (const inv of created) {
-            batch.set(doc(db, 'invoices', inv.id), {
-              ...inv,
+            const { id, ...invoiceData } = inv;
+            batch.set(doc(db, 'invoices', id), {
+              ...invoiceData,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
           await batch.commit();
         } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, 'invoices-batch');
+          console.error('Gagal menerbitkan tagihan:', err);
+          showToast('Gagal menerbitkan tagihan. Data belum disimpan.', 'error');
+          return 0;
         }
       }
 
