@@ -19,6 +19,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 import {
   auth,
@@ -652,64 +653,51 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         receiptNumber: `KWT/2026/${seq}`,
       };
 
-      if (user) {
-        try {
-          await setDoc(doc(db, 'payments', id), {
-            ownerId: payment.ownerId,
-            propertyId: payment.propertyId,
-            invoiceId: payment.invoiceId,
-            tenantId: payment.tenantId,
-            paymentDate: payment.paymentDate,
-            amount: payment.amount,
-            method: payment.method,
-            ...(payment.guardName ? { guardName: payment.guardName } : {}),
-            ...(payment.notes ? { notes: payment.notes } : {}),
-            receiptNumber: payment.receiptNumber,
-            createdAt: serverTimestamp(),
-          });
-          await updateDoc(doc(db, 'invoices', invoice.id), {
-            status: 'lunas',
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, `payments/${id}`);
+      const cashTx: GuardCashTx | null = method === 'Tunai Penjaga' && guardName ? {
+        id: makeId('gct'), ownerId, propertyId: invoice.propertyId,
+        guardName: clampStr(guardName, 80), type: 'terima_tunai',
+        amount: invoice.totalAmount, txDate: paymentDate,
+        notes: `Penerimaan tunai tagihan ${invoice.invoiceNumber}`,
+      } : null;
+      try {
+        if (invoice.status === 'lunas' || payments.some(p => p.invoiceId === invoice.id)) {
+          throw new Error('Tagihan sudah dibayar.');
         }
-      }
-
-      setPayments((prev) => [payment, ...prev]);
-      setInvoices((prev) =>
-        prev.map((inv) => (inv.id === invoice.id ? { ...inv, status: 'lunas' } : inv))
-      );
-
-      if (method === 'Tunai Penjaga' && guardName) {
-        const cashId = makeId('gct');
-        const cashTx: GuardCashTx = {
-          id: cashId,
-          ownerId,
-          propertyId: invoice.propertyId,
-          guardName: clampStr(guardName, 80),
-          type: 'terima_tunai',
-          amount: invoice.totalAmount,
-          txDate: paymentDate,
-          notes: `Penerimaan tunai tagihan ${invoice.invoiceNumber}`,
-        };
+        if (method === 'Tunai Penjaga' && !cashTx) throw new Error('Nama penjaga wajib diisi.');
         if (user) {
-          try {
-            await setDoc(doc(db, 'guardCash', cashId), {
-              ...cashTx,
-              createdAt: serverTimestamp(),
+          await runTransaction(db, async tx => {
+            const invoiceRef = doc(db, 'invoices', invoice.id);
+            const snapshot = await tx.get(invoiceRef);
+            const current = snapshot.data();
+            if (!current || current.ownerId !== user.uid || current.status === 'lunas' ||
+                current.totalAmount !== payment.amount || current.propertyId !== payment.propertyId ||
+                current.tenantId !== payment.tenantId) throw new Error('Tagihan berubah atau sudah dibayar.');
+            tx.set(doc(db, 'payments', id), {
+              ownerId, propertyId: payment.propertyId, invoiceId: payment.invoiceId,
+              tenantId: payment.tenantId, paymentDate, amount: payment.amount, method,
+              ...(payment.guardName ? { guardName: payment.guardName } : {}),
+              ...(payment.notes ? { notes: payment.notes } : {}),
+              receiptNumber: payment.receiptNumber, createdAt: serverTimestamp(),
             });
-          } catch (err) {
-            handleFirestoreError(err, OperationType.CREATE, `guardCash/${cashId}`);
-          }
+            tx.update(invoiceRef, { status: 'lunas', updatedAt: serverTimestamp() });
+            if (cashTx) {
+              const { id: cashId, ...cashData } = cashTx;
+              tx.set(doc(db, 'guardCash', cashId), { ...cashData, createdAt: serverTimestamp() });
+            }
+          });
         }
-        setGuardCash((prev) => [cashTx, ...prev]);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Pembayaran gagal disimpan.', 'error');
+        throw err;
       }
+      setPayments(prev => [payment, ...prev]);
+      setInvoices(prev => prev.map(inv => inv.id === invoice.id ? { ...inv, status: 'lunas' } : inv));
+      if (cashTx) setGuardCash(prev => [cashTx, ...prev]);
 
       showToast(`Pembayaran ${payment.receiptNumber} berhasil dicatat.`);
       return payment;
     },
-    [payments.length, showToast, user]
+    [payments, showToast, user]
   );
 
   const addExpense = useCallback(
