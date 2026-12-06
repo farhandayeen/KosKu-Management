@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+:root {
+  --font-plus-jakarta: Arial, Helvetica, sans-serif;
+  --font-jetbrains-mono: "Courier New", monospace;
+}
+
 @theme inline {
   --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
