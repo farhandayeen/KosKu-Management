@@ -298,10 +298,11 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
   }, [loadDemoData, showToast]);
 
   const seedDemoToFirestore = useCallback(async () => {
-    if (!user) return;
+    if (!user || isLoadingData || properties.length > 0) return;
     setIsLoadingData(true);
     try {
       const uid = user.uid;
+      const propertyBatch = writeBatch(db);
       const batch = writeBatch(db);
       const idMap: Record<string, string> = {};
 
@@ -310,7 +311,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       for (const p of sampleProps) {
         const newId = makeId('prop');
         idMap[p.id] = newId;
-        batch.set(doc(db, 'properties', newId), {
+        propertyBatch.set(doc(db, 'properties', newId), {
           ownerId: uid,
           name: clampStr(p.name, FIELD_LIMITS.NAME_MAX),
           address: clampStr(p.address, FIELD_LIMITS.ADDRESS_MAX),
@@ -397,21 +398,24 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
           roomAmount: inv.roomAmount,
           extraAmount: inv.extraAmount,
           totalAmount: inv.totalAmount,
-          status: inv.status,
+          status: inv.status === 'lunas' ? 'belum_bayar' : inv.status,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
 
+      await propertyBatch.commit();
       await batch.commit();
       await loadUserFirestoreData(user);
       showToast('Data contoh berhasil disimpan ke akun Cloud Firestore Anda.', 'success');
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'batch-seed');
+      console.error('Gagal memuat data contoh:', err);
+      await loadUserFirestoreData(user);
+      showToast('Gagal memuat seluruh data contoh. Periksa data yang sudah tersimpan sebelum mencoba lagi.', 'error');
     } finally {
       setIsLoadingData(false);
     }
-  }, [loadUserFirestoreData, showToast, user]);
+  }, [loadUserFirestoreData, showToast, user, isLoadingData, properties.length]);
 
   const addProperty = useCallback(
     async (input: Omit<Property, 'id' | 'ownerId'>) => {
