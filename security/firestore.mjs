@@ -1,0 +1,33 @@
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,getDoc,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp} from 'firebase/firestore';
+test('KosKu rules',async t=>{
+ const env=await initializeTestEnvironment({projectId:'demo-kosku-security',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('firestore.rules','utf8')}});
+ try{
+ const a=env.authenticatedContext('owner-a',{email_verified:true}).firestore();
+ const b=env.authenticatedContext('owner-b',{email_verified:true}).firestore();
+ const guest=env.unauthenticatedContext().firestore();
+ const invoice={ownerId:'owner-a',propertyId:'property-a',roomId:'room-a',tenantId:'tenant-a',contractId:'contract-a',invoiceNumber:'INV-001',period:'2027-01',dueDate:'2027-01-10',roomAmount:1000000,extraAmount:0,totalAmount:1000000,status:'belum_bayar',createdAt:Timestamp.now(),updatedAt:Timestamp.now()};
+ await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();await setDoc(doc(db,'properties','property-a'),{ownerId:'owner-a'});await setDoc(doc(db,'invoices','invoice-a'),invoice);});
+ const inv=doc(a,'invoices','invoice-a'), pay=doc(a,'payments','invoice-a');
+ const payment={ownerId:'owner-a',propertyId:'property-a',invoiceId:'invoice-a',tenantId:'tenant-a',paymentDate:'2027-01-01',amount:1000000,method:'Transfer BCA',receiptNumber:'KWT-001',createdAt:serverTimestamp()};
+ const settle=(p=payment,id='invoice-a')=>{const batch=writeBatch(a);batch.set(doc(a,'payments',id),p);batch.update(inv,{status:'lunas',updatedAt:serverTimestamp()});return batch.commit();};
+ await t.test('owner read',()=>assertSucceeds(getDoc(doc(a,'properties','property-a'))));
+ await t.test('other owner denied',()=>assertFails(getDoc(doc(b,'properties','property-a'))));
+ await t.test('guest denied',()=>assertFails(getDoc(doc(guest,'properties','property-a'))));
+ await t.test('other owner invoice denied',()=>assertFails(getDoc(doc(b,'invoices','invoice-a'))));
+ await t.test('owner transfer denied',()=>assertFails(updateDoc(inv,{ownerId:'owner-b',updatedAt:serverTimestamp()})));
+ await t.test('fake settlement denied',()=>assertFails(updateDoc(inv,{status:'lunas',updatedAt:serverTimestamp()})));
+ await t.test('payment alone denied',()=>assertFails(setDoc(pay,payment)));
+ await t.test('wrong amount denied',()=>assertFails(settle({...payment,amount:1})));
+ await t.test('wrong tenant denied',()=>assertFails(settle({...payment,tenantId:'tenant-b'})));
+ await t.test('wrong payment ID denied',()=>assertFails(settle(payment,'payment-b')));
+ await t.test('valid settlement succeeds',()=>assertSucceeds(settle()));
+ await t.test('duplicate settlement denied',()=>assertFails(settle()));
+ await t.test('paid invoice rollback denied',()=>assertFails(updateDoc(inv,{status:'belum_bayar',updatedAt:serverTimestamp()})));
+ await t.test('paid invoice delete denied',()=>assertFails(deleteDoc(inv)));
+ await t.test('payment delete denied',()=>assertFails(deleteDoc(pay)));
+ await t.test('payment edit denied',()=>assertFails(updateDoc(pay,{amount:1})));
+ }finally{await env.cleanup();}
+});
