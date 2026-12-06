@@ -1,0 +1,251 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pemilik atau pengelola kos beserta pengaturan paket langganan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "plan": { "type": "string", "enum": ["starter", "pro", "korporat"] },
+        "billingCycle": { "type": "string", "enum": ["bulanan", "tahunan"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "whatsappSenderName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "plan", "billingCycle", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Data properti rumah kos milik pengguna.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 4, "maxLength": 250 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "totalRooms": { "type": "integer" },
+        "guardName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "guardPhone": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[0-9+\\-\\s]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "address", "city", "totalRooms", "guardName", "guardPhone", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Unit kamar pada suatu properti kos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "floor": { "type": "integer" },
+        "type": { "type": "string", "enum": ["Reguler", "VIP AC", "Paviliun", "Eksekutif"] },
+        "monthlyPrice": { "type": "number" },
+        "facilities": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["terisi", "kosong", "perbaikan"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "roomNumber", "floor", "type", "monthlyPrice", "status", "createdAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Data penghuni kos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[0-9+\\-\\s]+$" },
+        "nikLast4": { "type": "string", "minLength": 4, "maxLength": 4, "pattern": "^[0-9]{4}$" },
+        "occupation": { "type": "string", "maxLength": 80 },
+        "emergencyContact": { "type": "string", "maxLength": 120 },
+        "moveInDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["aktif", "keluar"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "roomId", "fullName", "phone", "nikLast4", "moveInDate", "status", "createdAt", "updatedAt"]
+    },
+    "Contract": {
+      "title": "Contract",
+      "description": "Kontrak sewa kamar kos antara pemilik dan penghuni.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "billingCycle": { "type": "string", "enum": ["Bulanan", "3 Bulanan", "Tahunan"] },
+        "monthlyRent": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["aktif", "akan_berakhir", "berakhir"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "roomId", "tenantId", "startDate", "endDate", "billingCycle", "monthlyRent", "depositAmount", "status", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Tagihan sewa bulanan otomatis penghuni.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contractId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "period": { "type": "string", "minLength": 4, "maxLength": 30 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "roomAmount": { "type": "number" },
+        "extraAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["belum_bayar", "jatuh_tempo", "lunas"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "roomId", "tenantId", "contractId", "invoiceNumber", "period", "dueDate", "roomAmount", "extraAmount", "totalAmount", "status", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Catatan penerimaan pembayaran sewa dan nomor kwitansi.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["Transfer BCA", "Transfer Mandiri", "QRIS", "Tunai Penjaga"] },
+        "guardName": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 200 },
+        "receiptNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "invoiceId", "tenantId", "paymentDate", "amount", "method", "receiptNumber", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Catatan pengeluaran operasional properti kos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["Listrik PLN", "Air PDAM", "Internet WiFi", "Kebersihan", "Perbaikan", "Gaji Penjaga"] },
+        "description": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "amount": { "type": "number" },
+        "recordedBy": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "category", "description", "expenseDate", "amount", "recordedBy", "createdAt"]
+    },
+    "GuardCashTx": {
+      "title": "GuardCashTx",
+      "description": "Mutasi kas tunai yang dipegang penjaga kos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["terima_tunai", "operasional", "setor_pemilik"] },
+        "amount": { "type": "number" },
+        "txDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "guardName", "type", "amount", "txDate", "notes", "createdAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Tiket komplain dan permintaan perbaikan dari penghuni.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["AC & Listrik", "Air & Pipa", "WiFi", "Kebersihan", "Keamanan"] },
+        "priority": { "type": "string", "enum": ["rendah", "sedang", "tinggi"] },
+        "status": { "type": "string", "enum": ["baru", "diproses", "selesai"] },
+        "assignedGuard": { "type": "string", "maxLength": 80 },
+        "resolutionNotes": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "roomId", "tenantId", "title", "category", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "WhatsappLog": {
+      "title": "WhatsappLog",
+      "description": "Riwayat pengingat tagihan WhatsApp yang dikirim ke penghuni.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24, "pattern": "^[0-9+\\-\\s]+$" },
+        "messagePreview": { "type": "string", "minLength": 4, "maxLength": 500 },
+        "sentDate": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "propertyId", "tenantId", "invoiceId", "phone", "messagePreview", "sentDate", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna dan pengaturan langganan KosKu milik pemilik kos."
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/Property" },
+      "description": "Daftar properti kos milik pengguna."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Daftar kamar kos milik pengguna."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Data penghuni kos milik pengguna."
+    },
+    "/contracts/{contractId}": {
+      "schema": { "$ref": "#/entities/Contract" },
+      "description": "Kontrak sewa kamar kos milik pengguna."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Tagihan sewa bulanan otomatis milik pengguna."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Catatan pembayaran sewa milik pengguna."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Catatan pengeluaran operasional properti."
+    },
+    "/guardCash/{cashTxId}": {
+      "schema": { "$ref": "#/entities/GuardCashTx" },
+      "description": "Mutasi kas tunai penjaga kos."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Tiket komplain penghuni kos."
+    },
+    "/whatsappLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WhatsappLog" },
+      "description": "Riwayat pesan pengingat WhatsApp."
+    }
+  }
+}

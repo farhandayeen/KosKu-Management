@@ -1,0 +1,401 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerId(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function ownsProperty(propertyId) {
+      return isValidId(propertyId)
+        && exists(/databases/$(database)/documents/properties/$(propertyId))
+        && get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.plan in ['starter', 'pro', 'korporat']
+        && data.billingCycle in ['bulanan', 'tahunan']
+        && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && (!('whatsappSenderName' in data) || (data.whatsappSenderName is string && data.whatsappSenderName.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProperty(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 250
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.totalRooms is int && data.totalRooms >= 1 && data.totalRooms <= 500
+        && data.guardName is string && data.guardName.size() >= 2 && data.guardName.size() <= 80
+        && data.guardPhone is string && data.guardPhone.size() >= 6 && data.guardPhone.size() <= 24 && data.guardPhone.matches('^[0-9+\\-\\s]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 20
+        && data.floor is int && data.floor >= 1 && data.floor <= 50
+        && data.type in ['Reguler', 'VIP AC', 'Paviliun', 'Eksekutif']
+        && data.monthlyPrice is number && data.monthlyPrice > 0 && data.monthlyPrice <= 100000000
+        && (!('facilities' in data) || (data.facilities is string && data.facilities.size() <= 200))
+        && data.status in ['terisi', 'kosong', 'perbaikan']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.roomId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]+$')
+        && data.nikLast4 is string && data.nikLast4.size() == 4 && data.nikLast4.matches('^[0-9]{4}$')
+        && (!('occupation' in data) || (data.occupation is string && data.occupation.size() <= 80))
+        && (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120))
+        && data.moveInDate is string && data.moveInDate.size() >= 8 && data.moveInDate.size() <= 20
+        && data.status in ['aktif', 'keluar']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContract(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.roomId)
+        && isValidId(data.tenantId)
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 20
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 20
+        && data.billingCycle in ['Bulanan', '3 Bulanan', 'Tahunan']
+        && data.monthlyRent is number && data.monthlyRent > 0 && data.monthlyRent <= 100000000
+        && data.depositAmount is number && data.depositAmount >= 0 && data.depositAmount <= 200000000
+        && data.status in ['aktif', 'akan_berakhir', 'berakhir']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.roomId)
+        && isValidId(data.tenantId)
+        && isValidId(data.contractId)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 40
+        && data.period is string && data.period.size() >= 4 && data.period.size() <= 30
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 20
+        && data.roomAmount is number && data.roomAmount > 0 && data.roomAmount <= 100000000
+        && data.extraAmount is number && data.extraAmount >= 0 && data.extraAmount <= 50000000
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 150000000
+        && data.status in ['belum_bayar', 'jatuh_tempo', 'lunas']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.invoiceId)
+        && isValidId(data.tenantId)
+        && data.paymentDate is string && data.paymentDate.size() >= 8 && data.paymentDate.size() <= 20
+        && data.amount is number && data.amount > 0 && data.amount <= 150000000
+        && data.method in ['Transfer BCA', 'Transfer Mandiri', 'QRIS', 'Tunai Penjaga']
+        && (!('guardName' in data) || (data.guardName is string && data.guardName.size() <= 80))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 200))
+        && data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && data.category in ['Listrik PLN', 'Air PDAM', 'Internet WiFi', 'Kebersihan', 'Perbaikan', 'Gaji Penjaga']
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 180
+        && data.expenseDate is string && data.expenseDate.size() >= 8 && data.expenseDate.size() <= 20
+        && data.amount is number && data.amount > 0 && data.amount <= 150000000
+        && data.recordedBy is string && data.recordedBy.size() >= 2 && data.recordedBy.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGuardCashTx(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && data.guardName is string && data.guardName.size() >= 2 && data.guardName.size() <= 80
+        && data.type in ['terima_tunai', 'operasional', 'setor_pemilik']
+        && data.amount is number && data.amount > 0 && data.amount <= 150000000
+        && data.txDate is string && data.txDate.size() >= 8 && data.txDate.size() <= 20
+        && data.notes is string && data.notes.size() >= 2 && data.notes.size() <= 180
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComplaint(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.roomId)
+        && isValidId(data.tenantId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.category in ['AC & Listrik', 'Air & Pipa', 'WiFi', 'Kebersihan', 'Keamanan']
+        && data.priority in ['rendah', 'sedang', 'tinggi']
+        && data.status in ['baru', 'diproses', 'selesai']
+        && (!('assignedGuard' in data) || (data.assignedGuard is string && data.assignedGuard.size() <= 80))
+        && (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 250))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsappLog(data) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && isValidId(data.propertyId)
+        && isValidId(data.tenantId)
+        && isValidId(data.invoiceId)
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24 && data.phone.matches('^[0-9+\\-\\s]+$')
+        && data.messagePreview is string && data.messagePreview.size() >= 4 && data.messagePreview.size() <= 500
+        && data.sentDate is string && data.sentDate.size() >= 8 && data.sentDate.size() <= 30
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // PII Isolated User Profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerId(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwnerId(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'plan', 'billingCycle', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'plan', 'billingCycle', 'businessName', 'whatsappSenderName', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwnerId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'plan', 'billingCycle', 'businessName', 'whatsappSenderName', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /properties/{propertyId} {
+      allow get: if isValidId(propertyId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(propertyId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'name', 'address', 'city', 'totalRooms', 'guardName', 'guardPhone', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'name', 'address', 'city', 'totalRooms', 'guardName', 'guardPhone', 'createdAt', 'updatedAt'])
+        && isValidProperty(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(propertyId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidProperty(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'city', 'totalRooms', 'guardName', 'guardPhone', 'updatedAt']);
+      allow delete: if isValidId(propertyId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(roomId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomNumber', 'floor', 'type', 'monthlyPrice', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomNumber', 'floor', 'type', 'monthlyPrice', 'facilities', 'status', 'createdAt', 'updatedAt'])
+        && isValidRoom(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if isValidId(roomId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidRoom(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().propertyId == existing().propertyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['roomNumber', 'floor', 'type', 'monthlyPrice', 'facilities', 'status', 'updatedAt']);
+      allow delete: if isValidId(roomId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(tenantId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'fullName', 'phone', 'nikLast4', 'moveInDate', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'fullName', 'phone', 'nikLast4', 'occupation', 'emergencyContact', 'moveInDate', 'status', 'createdAt', 'updatedAt'])
+        && isValidTenant(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if isValidId(tenantId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidTenant(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['propertyId', 'roomId', 'fullName', 'phone', 'nikLast4', 'occupation', 'emergencyContact', 'moveInDate', 'status', 'updatedAt']);
+      allow delete: if isValidId(tenantId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /contracts/{contractId} {
+      allow get: if isValidId(contractId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(contractId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'tenantId', 'startDate', 'endDate', 'billingCycle', 'monthlyRent', 'depositAmount', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'tenantId', 'startDate', 'endDate', 'billingCycle', 'monthlyRent', 'depositAmount', 'status', 'createdAt', 'updatedAt'])
+        && isValidContract(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if isValidId(contractId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'berakhir'
+        && isValidContract(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['endDate', 'billingCycle', 'monthlyRent', 'depositAmount', 'status', 'updatedAt']);
+      allow delete: if isValidId(contractId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(invoiceId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'tenantId', 'contractId', 'invoiceNumber', 'period', 'dueDate', 'roomAmount', 'extraAmount', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'tenantId', 'contractId', 'invoiceNumber', 'period', 'dueDate', 'roomAmount', 'extraAmount', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
+        && isValidInvoice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if isValidId(invoiceId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'lunas'
+        && isValidInvoice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'extraAmount', 'totalAmount', 'status', 'updatedAt']);
+      allow delete: if isValidId(invoiceId) && isVerifiedUser() && existing().ownerId == request.auth.uid && existing().status != 'lunas';
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(paymentId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'invoiceId', 'tenantId', 'paymentDate', 'amount', 'method', 'receiptNumber', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'invoiceId', 'tenantId', 'paymentDate', 'amount', 'method', 'guardName', 'notes', 'receiptNumber', 'createdAt'])
+        && isValidPayment(incoming())
+        && incoming().createdAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if false;
+      allow delete: if isValidId(paymentId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(expenseId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'category', 'description', 'expenseDate', 'amount', 'recordedBy', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'category', 'description', 'expenseDate', 'amount', 'recordedBy', 'createdAt'])
+        && isValidExpense(incoming())
+        && incoming().createdAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if false;
+      allow delete: if isValidId(expenseId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /guardCash/{cashTxId} {
+      allow get: if isValidId(cashTxId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(cashTxId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'guardName', 'type', 'amount', 'txDate', 'notes', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'guardName', 'type', 'amount', 'txDate', 'notes', 'createdAt'])
+        && isValidGuardCashTx(incoming())
+        && incoming().createdAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if false;
+      allow delete: if isValidId(cashTxId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(complaintId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'tenantId', 'title', 'category', 'priority', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'tenantId', 'title', 'category', 'priority', 'status', 'assignedGuard', 'resolutionNotes', 'createdAt', 'updatedAt'])
+        && isValidComplaint(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if isValidId(complaintId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'selesai'
+        && isValidComplaint(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['priority', 'status', 'assignedGuard', 'resolutionNotes', 'updatedAt']);
+      allow delete: if isValidId(complaintId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /whatsappLogs/{logId} {
+      allow get: if isValidId(logId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['ownerId', 'propertyId', 'tenantId', 'invoiceId', 'phone', 'messagePreview', 'sentDate', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'propertyId', 'tenantId', 'invoiceId', 'phone', 'messagePreview', 'sentDate', 'createdAt'])
+        && isValidWhatsappLog(incoming())
+        && incoming().createdAt == request.time
+        && ownsProperty(incoming().propertyId);
+      allow update: if false;
+      allow delete: if isValidId(logId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+  }
+}

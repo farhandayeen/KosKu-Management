@@ -1,0 +1,395 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  CalendarPlus,
+  FileCheck2,
+  MessageCircle,
+  ReceiptText,
+  Wallet,
+} from 'lucide-react';
+import { useKosKu } from '@/components/KosKuProvider';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { StatusText } from '@/components/ui/StatusText';
+import { ModalDialog } from '@/components/ui/ModalDialog';
+import { EmptyState } from '@/components/ui/EmptyState';
+import {
+  buildWhatsappHref,
+  formatRupiah,
+  formatTanggalIndo,
+} from '@/lib/format';
+import { Invoice, InvoiceStatus, PaymentMethod } from '@/lib/types';
+
+export default function TagihanPage() {
+  const {
+    properties,
+    rooms,
+    tenants,
+    invoices,
+    payments,
+    generateMonthlyInvoices,
+    recordPayment,
+  } = useKosKu();
+
+  const [statusFilter, setStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
+  const [propertyFilter, setPropertyFilter] = useState('semua');
+
+  const [genModalOpen, setGenModalOpen] = useState(false);
+  const [periodInput, setPeriodInput] = useState('Januari 2027');
+  const [dueDateInput, setDueDateInput] = useState('2027-01-05');
+
+  const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('Transfer BCA');
+  const [payDate, setPayDate] = useState('2026-12-06');
+  const [payGuardName, setPayGuardName] = useState('');
+  const [payNotes, setPayNotes] = useState('');
+
+  const filteredInvoices = useMemo(() => {
+    return invoices.filter((inv) => {
+      if (statusFilter !== 'semua' && inv.status !== statusFilter) return false;
+      if (propertyFilter !== 'semua' && inv.propertyId !== propertyFilter) return false;
+      return true;
+    });
+  }, [invoices, statusFilter, propertyFilter]);
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!periodInput.trim()) return;
+    await generateMonthlyInvoices(periodInput.trim(), dueDateInput);
+    setGenModalOpen(false);
+  };
+
+  const openPayModal = (inv: Invoice) => {
+    const prop = properties.find((p) => p.id === inv.propertyId);
+    setPayingInvoice(inv);
+    setPayMethod('Transfer BCA');
+    setPayGuardName(prop?.guardName || '');
+    setPayNotes(`Pelunasan tagihan ${inv.period}`);
+  };
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingInvoice) return;
+    await recordPayment(
+      payingInvoice,
+      payMethod,
+      payDate,
+      payMethod === 'Tunai Penjaga' ? payGuardName : undefined,
+      payNotes
+    );
+    setPayingInvoice(null);
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Tagihan Bulanan Otomatis"
+        description="Terbitkan tagihan sewa massal berdasarkan kontrak aktif, pantau jatuh tempo, dan catat pelunasan."
+        actions={
+          <button
+            type="button"
+            onClick={() => setGenModalOpen(true)}
+            className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <CalendarPlus className="w-4 h-4 shrink-0" />
+            <span>Buat Tagihan Otomatis</span>
+          </button>
+        }
+      />
+
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit overflow-x-auto">
+          {(
+            [
+              { value: 'semua', label: 'Semua' },
+              { value: 'belum_bayar', label: 'Belum Bayar' },
+              { value: 'jatuh_tempo', label: 'Jatuh Tempo' },
+              { value: 'lunas', label: 'Lunas' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setStatusFilter(tab.value)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                statusFilter === tab.value
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <select
+          value={propertyFilter}
+          onChange={(e) => setPropertyFilter(e.target.value)}
+          aria-label="Filter properti tagihan"
+          className="h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+        >
+          <option value="semua">Semua Properti</option>
+          {properties.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {filteredInvoices.length === 0 ? (
+        <EmptyState
+          icon={ReceiptText}
+          title="Belum Ada Tagihan Sesuai Filter"
+          description="Gunakan tombol Buat Tagihan Otomatis untuk menerbitkan tagihan bulanan bagi seluruh kontrak aktif."
+        />
+      ) : (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-6">No. Tagihan</th>
+                  <th className="py-3 px-4">Penghuni & Kamar</th>
+                  <th className="py-3 px-4">Periode</th>
+                  <th className="py-3 px-4">Jatuh Tempo</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Total Tagihan</th>
+                  <th className="py-3 px-6 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredInvoices.map((inv) => {
+                  const tenant = tenants.find((t) => t.id === inv.tenantId);
+                  const prop = properties.find((p) => p.id === inv.propertyId);
+                  const room = rooms.find((r) => r.id === inv.roomId);
+                  const linkedPay = payments.find((p) => p.invoiceId === inv.id);
+                  const waMessage = `Halo Kak ${tenant?.fullName || ''}, berikut tagihan sewa ${prop?.name || ''} kamar ${room?.roomNumber || ''} periode ${inv.period} sejumlah ${formatRupiah(inv.totalAmount)} (jatuh tempo ${formatTanggalIndo(inv.dueDate)}). Terima kasih.`;
+
+                  return (
+                    <tr key={inv.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 px-6 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {inv.invoiceNumber}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="font-semibold text-slate-900">
+                          {tenant?.fullName || '-'}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {prop?.name || '-'} · Kamar {room?.roomNumber || '-'}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap">
+                        {inv.period}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                        {formatTanggalIndo(inv.dueDate)}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {inv.status === 'lunas' ? (
+                          <StatusText label="Lunas" tone="success" />
+                        ) : inv.status === 'jatuh_tempo' ? (
+                          <StatusText label="Jatuh Tempo" tone="danger" />
+                        ) : (
+                          <StatusText label="Belum Bayar" tone="warning" />
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        <div className="font-semibold text-slate-900">
+                          {formatRupiah(inv.totalAmount)}
+                        </div>
+                        {inv.extraAmount > 0 && (
+                          <div className="text-[11px] text-slate-500">
+                            Tambahan {formatRupiah(inv.extraAmount)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                        {inv.status === 'lunas' ? (
+                          <Link
+                            href={
+                              linkedPay
+                                ? `/kwitansi?receipt=${encodeURIComponent(linkedPay.receiptNumber)}`
+                                : '/kwitansi'
+                            }
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+                          >
+                            <FileCheck2 className="w-3.5 h-3.5" />
+                            <span>Kwitansi</span>
+                          </Link>
+                        ) : (
+                          <div className="inline-flex items-center gap-3">
+                            {tenant?.phone && (
+                              <a
+                                href={buildWhatsappHref(tenant.phone, waMessage)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WA</span>
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openPayModal(inv)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-md transition-colors"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span>Catat Bayar</span>
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Generate Monthly Invoices Modal */}
+      <ModalDialog
+        open={genModalOpen}
+        onClose={() => setGenModalOpen(false)}
+        title="Terbitkan Tagihan Bulanan Otomatis"
+        subtitle="Sistem akan membuat tagihan untuk seluruh kontrak aktif yang belum tertagih pada periode ini."
+      >
+        <form onSubmit={handleGenerate} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Periode Tagihan
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={30}
+              value={periodInput}
+              onChange={(e) => setPeriodInput(e.target.value)}
+              placeholder="Januari 2027"
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Tanggal Jatuh Tempo
+            </label>
+            <input
+              type="date"
+              required
+              value={dueDateInput}
+              onChange={(e) => setDueDateInput(e.target.value)}
+              className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+            />
+          </div>
+          <div className="pt-2 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setGenModalOpen(false)}
+              className="h-10 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
+            >
+              Terbitkan Tagihan
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Record Payment Modal */}
+      <ModalDialog
+        open={Boolean(payingInvoice)}
+        onClose={() => setPayingInvoice(null)}
+        title="Catat Pelunasan Tagihan"
+        subtitle={
+          payingInvoice
+            ? `${payingInvoice.invoiceNumber} — Total ${formatRupiah(payingInvoice.totalAmount)}`
+            : undefined
+        }
+      >
+        <form onSubmit={handleRecordPayment} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Metode Pembayaran Diterima
+            </label>
+            <select
+              value={payMethod}
+              onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
+            >
+              <option value="Transfer BCA">Transfer BCA</option>
+              <option value="Transfer Mandiri">Transfer Mandiri</option>
+              <option value="QRIS">QRIS</option>
+              <option value="Tunai Penjaga">Tunai Penjaga (Otomatis masuk Kas Penjaga)</option>
+            </select>
+          </div>
+
+          {payMethod === 'Tunai Penjaga' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Nama Penjaga Penerima Tunai
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={payGuardName}
+                onChange={(e) => setPayGuardName(e.target.value)}
+                className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Tanggal Diterima
+            </label>
+            <input
+              type="date"
+              required
+              value={payDate}
+              onChange={(e) => setPayDate(e.target.value)}
+              className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Catatan Pembayaran
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+            />
+          </div>
+
+          <div className="pt-2 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setPayingInvoice(null)}
+              className="h-10 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
+            >
+              Simpan Pelunasan & Terbitkan Kwitansi
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+    </div>
+  );
+}

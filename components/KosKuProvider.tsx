@@ -1,0 +1,960 @@
+'use client';
+
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testConnection,
+} from '@/lib/firebase';
+import {
+  BillingCycleOption,
+  Complaint,
+  ComplaintStatus,
+  Contract,
+  Expense,
+  FIELD_LIMITS,
+  GuardCashTx,
+  Invoice,
+  Payment,
+  PlanId,
+  Property,
+  Room,
+  RoomStatus,
+  Tenant,
+  UserProfile,
+  WhatsappLog,
+} from '@/lib/types';
+import {
+  DEMO_OWNER_ID,
+  INITIAL_COMPLAINTS,
+  INITIAL_CONTRACTS,
+  INITIAL_EXPENSES,
+  INITIAL_GUARD_CASH,
+  INITIAL_INVOICES,
+  INITIAL_PAYMENTS,
+  INITIAL_PROPERTIES,
+  INITIAL_ROOMS,
+  INITIAL_TENANTS,
+  INITIAL_WHATSAPP_LOGS,
+} from '@/lib/demo-data';
+
+interface KosKuContextValue {
+  user: User | null;
+  authReady: boolean;
+  isLoadingData: boolean;
+  isAuthenticated: boolean;
+  userProfile: UserProfile | null;
+  properties: Property[];
+  rooms: Room[];
+  tenants: Tenant[];
+  contracts: Contract[];
+  invoices: Invoice[];
+  payments: Payment[];
+  expenses: Expense[];
+  guardCash: GuardCashTx[];
+  complaints: Complaint[];
+  whatsappLogs: WhatsappLog[];
+  toast: { message: string; type: 'success' | 'error' | 'info' } | null;
+  dismissToast: () => void;
+  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  seedDemoToFirestore: () => Promise<void>;
+  addProperty: (input: Omit<Property, 'id' | 'ownerId'>) => Promise<void>;
+  addRoom: (input: Omit<Room, 'id' | 'ownerId'>) => Promise<void>;
+  updateRoomStatus: (roomId: string, status: RoomStatus) => Promise<void>;
+  addTenant: (input: Omit<Tenant, 'id' | 'ownerId'>) => Promise<void>;
+  addContract: (input: Omit<Contract, 'id' | 'ownerId'>) => Promise<void>;
+  generateMonthlyInvoices: (period: string, dueDate: string) => Promise<number>;
+  recordPayment: (
+    invoice: Invoice,
+    method: Payment['method'],
+    paymentDate: string,
+    guardName?: string,
+    notes?: string
+  ) => Promise<Payment>;
+  addExpense: (input: Omit<Expense, 'id' | 'ownerId'>) => Promise<void>;
+  addGuardCashTx: (input: Omit<GuardCashTx, 'id' | 'ownerId'>) => Promise<void>;
+  addComplaint: (input: Omit<Complaint, 'id' | 'ownerId'>) => Promise<void>;
+  updateComplaintStatus: (
+    complaintId: string,
+    status: ComplaintStatus,
+    resolutionNotes?: string
+  ) => Promise<void>;
+  addWhatsappLog: (input: Omit<WhatsappLog, 'id' | 'ownerId'>) => Promise<void>;
+  updateSubscriptionSettings: (
+    plan: PlanId,
+    billingCycle: BillingCycleOption,
+    businessName?: string
+  ) => Promise<void>;
+}
+
+const KosKuContext = createContext<KosKuContextValue | null>(null);
+
+function makeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
+function clampStr(value: string, max: number): string {
+  return value.trim().slice(0, max);
+}
+
+export function KosKuProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  const [properties, setProperties] = useState<Property[]>(INITIAL_PROPERTIES);
+  const [rooms, setRooms] = useState<Room[]>(INITIAL_ROOMS);
+  const [tenants, setTenants] = useState<Tenant[]>(INITIAL_TENANTS);
+  const [contracts, setContracts] = useState<Contract[]>(INITIAL_CONTRACTS);
+  const [invoices, setInvoices] = useState<Invoice[]>(INITIAL_INVOICES);
+  const [payments, setPayments] = useState<Payment[]>(INITIAL_PAYMENTS);
+  const [expenses, setExpenses] = useState<Expense[]>(INITIAL_EXPENSES);
+  const [guardCash, setGuardCash] = useState<GuardCashTx[]>(INITIAL_GUARD_CASH);
+  const [complaints, setComplaints] = useState<Complaint[]>(INITIAL_COMPLAINTS);
+  const [whatsappLogs, setWhatsappLogs] = useState<WhatsappLog[]>(INITIAL_WHATSAPP_LOGS);
+
+  const [toast, setToast] = useState<{
+    message: string;
+    type: 'success' | 'error' | 'info';
+  } | null>(null);
+
+  const showToast = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+      setToast({ message, type });
+    },
+    []
+  );
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const loadDemoData = useCallback(() => {
+    setUserProfile(null);
+    setProperties(INITIAL_PROPERTIES);
+    setRooms(INITIAL_ROOMS);
+    setTenants(INITIAL_TENANTS);
+    setContracts(INITIAL_CONTRACTS);
+    setInvoices(INITIAL_INVOICES);
+    setPayments(INITIAL_PAYMENTS);
+    setExpenses(INITIAL_EXPENSES);
+    setGuardCash(INITIAL_GUARD_CASH);
+    setComplaints(INITIAL_COMPLAINTS);
+    setWhatsappLogs(INITIAL_WHATSAPP_LOGS);
+  }, []);
+
+  const loadUserFirestoreData = useCallback(async (firebaseUser: User) => {
+    setIsLoadingData(true);
+    const uid = firebaseUser.uid;
+    try {
+      const userRef = doc(db, 'users', uid);
+      let userSnap;
+      try {
+        userSnap = await getDoc(userRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+      }
+
+      if (userSnap.exists()) {
+        const data = userSnap.data() as UserProfile;
+        setUserProfile(data);
+      } else {
+        const newProfile: UserProfile = {
+          uid,
+          displayName: clampStr(firebaseUser.displayName || 'Pemilik Kos', FIELD_LIMITS.DISPLAY_NAME_MAX),
+          email: firebaseUser.email || 'pemilik@kosku.id',
+          plan: 'pro',
+          billingCycle: 'bulanan',
+          businessName: 'KosKu Manajemen',
+          whatsappSenderName: clampStr(firebaseUser.displayName || 'Admin KosKu', FIELD_LIMITS.DISPLAY_NAME_MAX),
+        };
+        try {
+          await setDoc(userRef, {
+            ...newProfile,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setUserProfile(newProfile);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
+        }
+      }
+
+      const fetchOwned = async <T extends { id: string }>(colName: string): Promise<T[]> => {
+        try {
+          const q = query(collection(db, colName), where('ownerId', '==', uid), limit(100));
+          const snap = await getDocs(q);
+          return snap.docs.map((d) => ({ ...(d.data() as Omit<T, 'id'>), id: d.id } as T));
+        } catch (err) {
+          handleFirestoreError(err, OperationType.LIST, colName);
+        }
+      };
+
+      const [
+        propsRes,
+        roomsRes,
+        tenantsRes,
+        contractsRes,
+        invoicesRes,
+        paymentsRes,
+        expensesRes,
+        guardCashRes,
+        complaintsRes,
+        waLogsRes,
+      ] = await Promise.all([
+        fetchOwned<Property>('properties'),
+        fetchOwned<Room>('rooms'),
+        fetchOwned<Tenant>('tenants'),
+        fetchOwned<Contract>('contracts'),
+        fetchOwned<Invoice>('invoices'),
+        fetchOwned<Payment>('payments'),
+        fetchOwned<Expense>('expenses'),
+        fetchOwned<GuardCashTx>('guardCash'),
+        fetchOwned<Complaint>('complaints'),
+        fetchOwned<WhatsappLog>('whatsappLogs'),
+      ]);
+
+      setProperties(propsRes);
+      setRooms(roomsRes);
+      setTenants(tenantsRes);
+      setContracts(contractsRes);
+      setInvoices(invoicesRes);
+      setPayments(paymentsRes);
+      setExpenses(expensesRes);
+      setGuardCash(guardCashRes);
+      setComplaints(complaintsRes);
+      setWhatsappLogs(waLogsRes);
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    testConnection();
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        loadUserFirestoreData(firebaseUser).catch((err) => {
+          console.error(err);
+          showToast('Gagal memuat data akun dari Cloud Firestore.', 'error');
+        });
+      } else {
+        loadDemoData();
+      }
+    });
+    return unsubscribe;
+  }, [loadDemoData, loadUserFirestoreData, showToast]);
+
+  const signInWithGoogle = useCallback(async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Berhasil masuk dengan akun Google Anda.', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Proses masuk dengan Google dibatalkan atau gagal.', 'error');
+    }
+  }, [showToast]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await firebaseSignOut(auth);
+      loadDemoData();
+      showToast('Anda telah keluar. Aplikasi kembali ke mode demo lokal.', 'info');
+    } catch (err) {
+      console.error(err);
+      showToast('Gagal keluar dari sesi saat ini.', 'error');
+    }
+  }, [loadDemoData, showToast]);
+
+  const seedDemoToFirestore = useCallback(async () => {
+    if (!user) return;
+    setIsLoadingData(true);
+    try {
+      const uid = user.uid;
+      const batch = writeBatch(db);
+      const idMap: Record<string, string> = {};
+
+      // Seed <= 3 properties, <= 6 rooms, <= 4 tenants, <= 4 contracts, <= 4 invoices
+      const sampleProps = INITIAL_PROPERTIES.slice(0, 3);
+      for (const p of sampleProps) {
+        const newId = makeId('prop');
+        idMap[p.id] = newId;
+        batch.set(doc(db, 'properties', newId), {
+          ownerId: uid,
+          name: clampStr(p.name, FIELD_LIMITS.NAME_MAX),
+          address: clampStr(p.address, FIELD_LIMITS.ADDRESS_MAX),
+          city: clampStr(p.city, FIELD_LIMITS.CITY_MAX),
+          totalRooms: p.totalRooms,
+          guardName: clampStr(p.guardName, 80),
+          guardPhone: clampStr(p.guardPhone, FIELD_LIMITS.PHONE_MAX),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const sampleRooms = INITIAL_ROOMS.filter((r) => idMap[r.propertyId]).slice(0, 6);
+      for (const r of sampleRooms) {
+        const newId = makeId('room');
+        idMap[r.id] = newId;
+        batch.set(doc(db, 'rooms', newId), {
+          ownerId: uid,
+          propertyId: idMap[r.propertyId],
+          roomNumber: clampStr(r.roomNumber, FIELD_LIMITS.ROOM_NUMBER_MAX),
+          floor: r.floor,
+          type: r.type,
+          monthlyPrice: r.monthlyPrice,
+          facilities: clampStr(r.facilities, FIELD_LIMITS.FACILITIES_MAX),
+          status: r.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const sampleTenants = INITIAL_TENANTS.filter((t) => idMap[t.roomId]).slice(0, 4);
+      for (const t of sampleTenants) {
+        const newId = makeId('ten');
+        idMap[t.id] = newId;
+        batch.set(doc(db, 'tenants', newId), {
+          ownerId: uid,
+          propertyId: idMap[t.propertyId],
+          roomId: idMap[t.roomId],
+          fullName: clampStr(t.fullName, FIELD_LIMITS.NAME_MAX),
+          phone: clampStr(t.phone, FIELD_LIMITS.PHONE_MAX),
+          nikLast4: t.nikLast4,
+          occupation: clampStr(t.occupation, 80),
+          emergencyContact: clampStr(t.emergencyContact, 120),
+          moveInDate: t.moveInDate,
+          status: t.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const sampleContracts = INITIAL_CONTRACTS.filter((c) => idMap[c.tenantId]).slice(0, 4);
+      for (const c of sampleContracts) {
+        const newId = makeId('ctr');
+        idMap[c.id] = newId;
+        batch.set(doc(db, 'contracts', newId), {
+          ownerId: uid,
+          propertyId: idMap[c.propertyId],
+          roomId: idMap[c.roomId],
+          tenantId: idMap[c.tenantId],
+          startDate: c.startDate,
+          endDate: c.endDate,
+          billingCycle: c.billingCycle,
+          monthlyRent: c.monthlyRent,
+          depositAmount: c.depositAmount,
+          status: c.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const sampleInvoices = INITIAL_INVOICES.filter((i) => idMap[i.contractId]).slice(0, 4);
+      for (const inv of sampleInvoices) {
+        const newId = makeId('inv');
+        idMap[inv.id] = newId;
+        batch.set(doc(db, 'invoices', newId), {
+          ownerId: uid,
+          propertyId: idMap[inv.propertyId],
+          roomId: idMap[inv.roomId],
+          tenantId: idMap[inv.tenantId],
+          contractId: idMap[inv.contractId],
+          invoiceNumber: inv.invoiceNumber,
+          period: inv.period,
+          dueDate: inv.dueDate,
+          roomAmount: inv.roomAmount,
+          extraAmount: inv.extraAmount,
+          totalAmount: inv.totalAmount,
+          status: inv.status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      await loadUserFirestoreData(user);
+      showToast('Data contoh berhasil disimpan ke akun Cloud Firestore Anda.', 'success');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'batch-seed');
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, [loadUserFirestoreData, showToast, user]);
+
+  const addProperty = useCallback(
+    async (input: Omit<Property, 'id' | 'ownerId'>) => {
+      const id = makeId('prop');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Property = {
+        ...input,
+        id,
+        ownerId,
+        name: clampStr(input.name, FIELD_LIMITS.NAME_MAX),
+        address: clampStr(input.address, FIELD_LIMITS.ADDRESS_MAX),
+        city: clampStr(input.city, FIELD_LIMITS.CITY_MAX),
+        guardName: clampStr(input.guardName, 80),
+        guardPhone: clampStr(input.guardPhone, FIELD_LIMITS.PHONE_MAX),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'properties', id), {
+            ownerId: newItem.ownerId,
+            name: newItem.name,
+            address: newItem.address,
+            city: newItem.city,
+            totalRooms: newItem.totalRooms,
+            guardName: newItem.guardName,
+            guardPhone: newItem.guardPhone,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `properties/${id}`);
+        }
+      }
+
+      setProperties((prev) => [newItem, ...prev]);
+      showToast(`Properti "${newItem.name}" berhasil ditambahkan.`);
+    },
+    [showToast, user]
+  );
+
+  const addRoom = useCallback(
+    async (input: Omit<Room, 'id' | 'ownerId'>) => {
+      const id = makeId('room');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Room = {
+        ...input,
+        id,
+        ownerId,
+        roomNumber: clampStr(input.roomNumber, FIELD_LIMITS.ROOM_NUMBER_MAX),
+        facilities: clampStr(input.facilities, FIELD_LIMITS.FACILITIES_MAX),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'rooms', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `rooms/${id}`);
+        }
+      }
+
+      setRooms((prev) => [newItem, ...prev]);
+      showToast(`Kamar ${newItem.roomNumber} berhasil ditambahkan.`);
+    },
+    [showToast, user]
+  );
+
+  const updateRoomStatus = useCallback(
+    async (roomId: string, status: RoomStatus) => {
+      const target = rooms.find((r) => r.id === roomId);
+      if (!target) return;
+
+      if (user) {
+        try {
+          await updateDoc(doc(db, 'rooms', roomId), {
+            status,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `rooms/${roomId}`);
+        }
+      }
+
+      setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, status } : r)));
+      showToast(`Status kamar ${target.roomNumber} diperbarui.`);
+    },
+    [rooms, showToast, user]
+  );
+
+  const addTenant = useCallback(
+    async (input: Omit<Tenant, 'id' | 'ownerId'>) => {
+      const id = makeId('ten');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Tenant = {
+        ...input,
+        id,
+        ownerId,
+        fullName: clampStr(input.fullName, FIELD_LIMITS.NAME_MAX),
+        phone: clampStr(input.phone, FIELD_LIMITS.PHONE_MAX),
+        occupation: clampStr(input.occupation, 80),
+        emergencyContact: clampStr(input.emergencyContact, 120),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'tenants', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'rooms', newItem.roomId), {
+            status: 'terisi',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `tenants/${id}`);
+        }
+      }
+
+      setTenants((prev) => [newItem, ...prev]);
+      setRooms((prev) =>
+        prev.map((r) => (r.id === newItem.roomId ? { ...r, status: 'terisi' } : r))
+      );
+      showToast(`Penghuni ${newItem.fullName} berhasil didaftarkan.`);
+    },
+    [showToast, user]
+  );
+
+  const addContract = useCallback(
+    async (input: Omit<Contract, 'id' | 'ownerId'>) => {
+      const id = makeId('ctr');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Contract = { ...input, id, ownerId };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'contracts', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `contracts/${id}`);
+        }
+      }
+
+      setContracts((prev) => [newItem, ...prev]);
+      showToast('Kontrak sewa baru berhasil dibuat.');
+    },
+    [showToast, user]
+  );
+
+  const generateMonthlyInvoices = useCallback(
+    async (period: string, dueDate: string): Promise<number> => {
+      const activeContracts = contracts.filter((c) => c.status !== 'berakhir');
+      const existingKeys = new Set(
+        invoices.filter((i) => i.period === period).map((i) => i.contractId)
+      );
+      const toCreate = activeContracts.filter((c) => !existingKeys.has(c.id));
+
+      if (toCreate.length === 0) {
+        showToast(`Semua kontrak aktif sudah memiliki tagihan untuk ${period}.`, 'info');
+        return 0;
+      }
+
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const created: Invoice[] = toCreate.map((c, idx) => {
+        const seq = String(invoices.length + idx + 1).padStart(3, '0');
+        return {
+          id: makeId('inv'),
+          ownerId,
+          propertyId: c.propertyId,
+          roomId: c.roomId,
+          tenantId: c.tenantId,
+          contractId: c.id,
+          invoiceNumber: `INV/2026/${seq}`,
+          period: clampStr(period, 30),
+          dueDate,
+          roomAmount: c.monthlyRent,
+          extraAmount: 0,
+          totalAmount: c.monthlyRent,
+          status: 'belum_bayar',
+        };
+      });
+
+      if (user) {
+        try {
+          const batch = writeBatch(db);
+          for (const inv of created) {
+            batch.set(doc(db, 'invoices', inv.id), {
+              ...inv,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, 'invoices-batch');
+        }
+      }
+
+      setInvoices((prev) => [...created, ...prev]);
+      showToast(`${created.length} tagihan otomatis berhasil dibuat untuk ${period}.`);
+      return created.length;
+    },
+    [contracts, invoices, showToast, user]
+  );
+
+  const recordPayment = useCallback(
+    async (
+      invoice: Invoice,
+      method: Payment['method'],
+      paymentDate: string,
+      guardName?: string,
+      notes?: string
+    ): Promise<Payment> => {
+      const id = makeId('pay');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const seq = String(payments.length + 1).padStart(3, '0');
+      const payment: Payment = {
+        id,
+        ownerId,
+        propertyId: invoice.propertyId,
+        invoiceId: invoice.id,
+        tenantId: invoice.tenantId,
+        paymentDate,
+        amount: invoice.totalAmount,
+        method,
+        guardName: guardName ? clampStr(guardName, 80) : undefined,
+        notes: notes ? clampStr(notes, FIELD_LIMITS.NOTES_MAX) : 'Pelunasan tagihan sewa',
+        receiptNumber: `KWT/2026/${seq}`,
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'payments', id), {
+            ownerId: payment.ownerId,
+            propertyId: payment.propertyId,
+            invoiceId: payment.invoiceId,
+            tenantId: payment.tenantId,
+            paymentDate: payment.paymentDate,
+            amount: payment.amount,
+            method: payment.method,
+            ...(payment.guardName ? { guardName: payment.guardName } : {}),
+            ...(payment.notes ? { notes: payment.notes } : {}),
+            receiptNumber: payment.receiptNumber,
+            createdAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'invoices', invoice.id), {
+            status: 'lunas',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `payments/${id}`);
+        }
+      }
+
+      setPayments((prev) => [payment, ...prev]);
+      setInvoices((prev) =>
+        prev.map((inv) => (inv.id === invoice.id ? { ...inv, status: 'lunas' } : inv))
+      );
+
+      if (method === 'Tunai Penjaga' && guardName) {
+        const cashId = makeId('gct');
+        const cashTx: GuardCashTx = {
+          id: cashId,
+          ownerId,
+          propertyId: invoice.propertyId,
+          guardName: clampStr(guardName, 80),
+          type: 'terima_tunai',
+          amount: invoice.totalAmount,
+          txDate: paymentDate,
+          notes: `Penerimaan tunai tagihan ${invoice.invoiceNumber}`,
+        };
+        if (user) {
+          try {
+            await setDoc(doc(db, 'guardCash', cashId), {
+              ...cashTx,
+              createdAt: serverTimestamp(),
+            });
+          } catch (err) {
+            handleFirestoreError(err, OperationType.CREATE, `guardCash/${cashId}`);
+          }
+        }
+        setGuardCash((prev) => [cashTx, ...prev]);
+      }
+
+      showToast(`Pembayaran ${payment.receiptNumber} berhasil dicatat.`);
+      return payment;
+    },
+    [payments.length, showToast, user]
+  );
+
+  const addExpense = useCallback(
+    async (input: Omit<Expense, 'id' | 'ownerId'>) => {
+      const id = makeId('exp');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Expense = {
+        ...input,
+        id,
+        ownerId,
+        description: clampStr(input.description, 180),
+        recordedBy: clampStr(input.recordedBy, 80),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'expenses', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `expenses/${id}`);
+        }
+      }
+
+      setExpenses((prev) => [newItem, ...prev]);
+      showToast('Pengeluaran operasional berhasil dicatat.');
+    },
+    [showToast, user]
+  );
+
+  const addGuardCashTx = useCallback(
+    async (input: Omit<GuardCashTx, 'id' | 'ownerId'>) => {
+      const id = makeId('gct');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: GuardCashTx = {
+        ...input,
+        id,
+        ownerId,
+        guardName: clampStr(input.guardName, 80),
+        notes: clampStr(input.notes, 180),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'guardCash', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `guardCash/${id}`);
+        }
+      }
+
+      setGuardCash((prev) => [newItem, ...prev]);
+      showToast('Mutasi kas penjaga berhasil dicatat.');
+    },
+    [showToast, user]
+  );
+
+  const addComplaint = useCallback(
+    async (input: Omit<Complaint, 'id' | 'ownerId'>) => {
+      const id = makeId('cmp');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: Complaint = {
+        ...input,
+        id,
+        ownerId,
+        title: clampStr(input.title, FIELD_LIMITS.COMPLAINT_TITLE_MAX),
+        assignedGuard: clampStr(input.assignedGuard, 80),
+        resolutionNotes: clampStr(input.resolutionNotes, FIELD_LIMITS.RESOLUTION_MAX),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'complaints', id), {
+            ownerId: newItem.ownerId,
+            propertyId: newItem.propertyId,
+            roomId: newItem.roomId,
+            tenantId: newItem.tenantId,
+            title: newItem.title,
+            category: newItem.category,
+            priority: newItem.priority,
+            status: newItem.status,
+            assignedGuard: newItem.assignedGuard,
+            resolutionNotes: newItem.resolutionNotes,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `complaints/${id}`);
+        }
+      }
+
+      setComplaints((prev) => [newItem, ...prev]);
+      showToast('Tiket komplain penghuni berhasil dibuat.');
+    },
+    [showToast, user]
+  );
+
+  const updateComplaintStatus = useCallback(
+    async (complaintId: string, status: ComplaintStatus, resolutionNotes?: string) => {
+      if (user) {
+        try {
+          await updateDoc(doc(db, 'complaints', complaintId), {
+            status,
+            ...(resolutionNotes !== undefined
+              ? { resolutionNotes: clampStr(resolutionNotes, FIELD_LIMITS.RESOLUTION_MAX) }
+              : {}),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `complaints/${complaintId}`);
+        }
+      }
+
+      setComplaints((prev) =>
+        prev.map((c) =>
+          c.id === complaintId
+            ? {
+                ...c,
+                status,
+                resolutionNotes:
+                  resolutionNotes !== undefined ? resolutionNotes : c.resolutionNotes,
+              }
+            : c
+        )
+      );
+      showToast('Status komplain berhasil diperbarui.');
+    },
+    [showToast, user]
+  );
+
+  const addWhatsappLog = useCallback(
+    async (input: Omit<WhatsappLog, 'id' | 'ownerId'>) => {
+      const id = makeId('wa');
+      const ownerId = user?.uid || DEMO_OWNER_ID;
+      const newItem: WhatsappLog = {
+        ...input,
+        id,
+        ownerId,
+        phone: clampStr(input.phone, FIELD_LIMITS.PHONE_MAX),
+        messagePreview: clampStr(input.messagePreview, FIELD_LIMITS.MESSAGE_PREVIEW_MAX),
+      };
+
+      if (user) {
+        try {
+          await setDoc(doc(db, 'whatsappLogs', id), {
+            ...newItem,
+            createdAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `whatsappLogs/${id}`);
+        }
+      }
+
+      setWhatsappLogs((prev) => [newItem, ...prev]);
+      showToast('Catatan pengiriman pengingat WhatsApp disimpan.');
+    },
+    [showToast, user]
+  );
+
+  const updateSubscriptionSettings = useCallback(
+    async (plan: PlanId, billingCycle: BillingCycleOption, businessName?: string) => {
+      if (user) {
+        try {
+          await updateDoc(doc(db, 'users', user.uid), {
+            plan,
+            billingCycle,
+            ...(businessName
+              ? { businessName: clampStr(businessName, FIELD_LIMITS.DISPLAY_NAME_MAX) }
+              : {}),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+        }
+      }
+
+      setUserProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              plan,
+              billingCycle,
+              businessName: businessName ?? prev.businessName,
+            }
+          : {
+              uid: user?.uid || DEMO_OWNER_ID,
+              displayName: user?.displayName || 'Mode Demo',
+              email: user?.email || '',
+              plan,
+              billingCycle,
+              businessName: businessName || 'KosKu Manajemen',
+            }
+      );
+      showToast('Pengaturan paket langganan berhasil diperbarui.');
+    },
+    [showToast, user]
+  );
+
+  return (
+    <KosKuContext.Provider
+      value={{
+        user,
+        authReady,
+        isLoadingData,
+        isAuthenticated: Boolean(user),
+        userProfile,
+        properties,
+        rooms,
+        tenants,
+        contracts,
+        invoices,
+        payments,
+        expenses,
+        guardCash,
+        complaints,
+        whatsappLogs,
+        toast,
+        dismissToast,
+        showToast,
+        signInWithGoogle,
+        signOut,
+        seedDemoToFirestore,
+        addProperty,
+        addRoom,
+        updateRoomStatus,
+        addTenant,
+        addContract,
+        generateMonthlyInvoices,
+        recordPayment,
+        addExpense,
+        addGuardCashTx,
+        addComplaint,
+        updateComplaintStatus,
+        addWhatsappLog,
+        updateSubscriptionSettings,
+      }}
+    >
+      {children}
+    </KosKuContext.Provider>
+  );
+}
+
+export function useKosKu(): KosKuContextValue {
+  const ctx = useContext(KosKuContext);
+  if (!ctx) {
+    throw new Error('useKosKu harus digunakan di dalam KosKuProvider');
+  }
+  return ctx;
+}
