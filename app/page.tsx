@@ -18,7 +18,6 @@ import {
   formatRupiah,
   formatTanggalIndo,
 } from '@/lib/format';
-import { MONTHLY_CASHFLOW_SERIES } from '@/lib/demo-data';
 
 export default function DashboardPage() {
   const {
@@ -119,8 +118,21 @@ export default function DashboardPage() {
     [complaints, selectedPropertyId]
   );
 
+  const monthlyCashflow = useMemo(() => {
+    const now = new Date();
+    return Array.from({ length: 6 }, (_, index) => {
+      const month = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
+      const key = `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`;
+      return {
+        month: month.toLocaleDateString('id-ID', { month: 'short' }),
+        pemasukan: filteredPayments.filter(p => p.paymentDate.startsWith(key)).reduce((sum, p) => sum + p.amount, 0),
+        pengeluaran: filteredExpenses.filter(e => e.expenseDate.startsWith(key)).reduce((sum, e) => sum + e.amount, 0),
+      };
+    });
+  }, [filteredPayments, filteredExpenses]);
+
   const maxSeriesValue = Math.max(
-    ...MONTHLY_CASHFLOW_SERIES.map((m) => Math.max(m.pemasukan, m.pengeluaran)),
+    ...monthlyCashflow.map((m) => Math.max(m.pemasukan, m.pengeluaran)),
     1
   );
 
@@ -265,7 +277,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="pt-6 grid grid-cols-6 gap-3 sm:gap-5 items-end h-56">
-            {MONTHLY_CASHFLOW_SERIES.map((item) => {
+            {monthlyCashflow.map((item) => {
               const incHeight = Math.round((item.pemasukan / maxSeriesValue) * 145);
               const expHeight = Math.round((item.pengeluaran / maxSeriesValue) * 145);
               return (
