@@ -40,3 +40,14 @@
     background: #ffffff !important;
   }
 }
+
+@media print {
+  @page { size: A4; margin: 12mm; }
+  html:has(.print-only-area), body:has(.print-only-area) { height: auto !important; min-height: 0 !important; }
+  body:has(.print-only-area) *:has(.print-only-area) {
+    display: block !important; min-height: 0 !important; height: auto !important;
+    margin: 0 !important; padding: 0 !important; overflow: visible !important;
+    width: auto !important; max-width: none !important;
+  }
+  .print-only-area { break-inside: avoid; }
+}
