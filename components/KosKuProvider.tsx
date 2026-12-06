@@ -672,9 +672,12 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
             const invoiceRef = doc(db, 'invoices', invoice.id);
             const snapshot = await tx.get(invoiceRef);
             const current = snapshot.data();
-            if (!current || current.ownerId !== user.uid || current.status === 'lunas' ||
-                current.totalAmount !== payment.amount || current.propertyId !== payment.propertyId ||
-                current.tenantId !== payment.tenantId) throw new Error('Tagihan berubah atau sudah dibayar.');
+            if (!current) throw new Error('Tagihan tidak ditemukan di Firestore. Muat ulang halaman.');
+            if (current.ownerId !== user.uid) throw new Error('Tagihan bukan milik akun aktif.');
+            if (current.status === 'lunas') throw new Error('Tagihan sudah lunas di Firestore. Muat ulang halaman.');
+            if (current.totalAmount !== payment.amount) throw new Error('Nominal tagihan berbeda dari Firestore. Muat ulang halaman.');
+            if (current.propertyId !== payment.propertyId) throw new Error('Referensi properti tagihan berbeda. Muat ulang halaman.');
+            if (current.tenantId !== payment.tenantId) throw new Error('Referensi penghuni tagihan berbeda. Muat ulang halaman.');
             tx.set(doc(db, 'payments', id), {
               ownerId, propertyId: payment.propertyId, invoiceId: payment.invoiceId,
               tenantId: payment.tenantId, paymentDate, amount: payment.amount, method,
