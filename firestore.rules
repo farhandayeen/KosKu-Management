@@ -317,7 +317,14 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'extraAmount', 'totalAmount', 'status', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'extraAmount', 'totalAmount', 'status', 'updatedAt'])
+        && (incoming().status != 'lunas' || (
+          incoming().totalAmount == existing().totalAmount
+          && !exists(/databases/$(database)/documents/payments/$(invoiceId))
+          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.invoiceId == invoiceId
+          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.ownerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.amount == incoming().totalAmount
+        ));
       allow delete: if isValidId(invoiceId) && isVerifiedUser() && existing().ownerId == request.auth.uid && existing().status != 'lunas';
     }
 
@@ -329,6 +336,7 @@ service cloud.firestore {
         && incoming().keys().hasAll(['ownerId', 'propertyId', 'invoiceId', 'tenantId', 'paymentDate', 'amount', 'method', 'receiptNumber', 'createdAt'])
         && incoming().keys().hasOnly(['ownerId', 'propertyId', 'invoiceId', 'tenantId', 'paymentDate', 'amount', 'method', 'guardName', 'notes', 'receiptNumber', 'createdAt'])
         && isValidPayment(incoming())
+        && paymentId == incoming().invoiceId
         && incoming().createdAt == request.time
         && ownsProperty(incoming().propertyId)
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid
