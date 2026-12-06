@@ -99,7 +99,7 @@ export default function TagihanPage() {
       />
 
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg max-w-full w-fit overflow-x-auto">
           {(
             [
               { value: 'semua', label: 'Semua' },
@@ -146,7 +146,32 @@ export default function TagihanPage() {
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-200">
+            {filteredInvoices.map(inv => {
+              const tenant = tenants.find(t => t.id === inv.tenantId);
+              const prop = properties.find(p => p.id === inv.propertyId);
+              const room = rooms.find(r => r.id === inv.roomId);
+              const linkedPay = payments.find(p => p.invoiceId === inv.id);
+              const waMessage = `Halo Kak ${tenant?.fullName || ''}, berikut tagihan sewa ${prop?.name || ''} kamar ${room?.roomNumber || ''} periode ${inv.period} sejumlah ${formatRupiah(inv.totalAmount)} (jatuh tempo ${formatTanggalIndo(inv.dueDate)}). Terima kasih.`;
+              return <article key={inv.id} className="p-4 space-y-3">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <span className="text-xs text-slate-500">{inv.invoiceNumber}</span>
+                  {inv.status === 'lunas' ? <StatusText label="Lunas" tone="success" /> : inv.status === 'jatuh_tempo' ? <StatusText label="Jatuh Tempo" tone="danger" /> : <StatusText label="Belum Bayar" tone="warning" />}
+                </div>
+                <div><p className="font-semibold">{tenant?.fullName || '-'}</p><p className="text-sm text-slate-500">{prop?.name || '-'} · Kamar {room?.roomNumber || '-'}</p></div>
+                <div className="text-sm text-slate-600">{inv.period} · Jatuh tempo {formatTanggalIndo(inv.dueDate)}</div>
+                <p className="text-lg font-semibold">{formatRupiah(inv.totalAmount)}</p>
+                {inv.extraAmount > 0 && <p className="text-xs text-slate-500">Tambahan {formatRupiah(inv.extraAmount)}</p>}
+                <div className="flex flex-wrap gap-3 items-center">
+                  {inv.status === 'lunas' ? (linkedPay ? <Link className="text-sm font-semibold text-blue-900" href={`/kwitansi?receipt=${encodeURIComponent(linkedPay.receiptNumber)}`}>Kwitansi</Link> : <span className="text-xs text-amber-700">Pembayaran belum tercatat</span>) : <>
+                    <button type="button" onClick={() => openPayModal(inv)} className="px-4 py-2 rounded-lg bg-[#0B1E3B] text-white text-sm font-semibold">Catat Bayar</button>
+                    {tenant?.phone && <a href={buildWhatsappHref(tenant.phone, waMessage)} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-emerald-700">WhatsApp</a>}
+                  </>}
+                </div>
+              </article>;
+            })}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
