@@ -282,8 +282,20 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       await signInWithPopup(auth, googleProvider);
       showToast('Berhasil masuk dengan akun Google Anda.', 'success');
     } catch (err) {
-      console.error(err);
-      showToast('Proses masuk dengan Google dibatalkan atau gagal.', 'error');
+      const rawCode = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
+      const code = /^auth\/[a-z-]+$/.test(rawCode) ? rawCode : 'auth/unknown';
+      const messages: Record<string, string> = {
+        'auth/popup-blocked': 'Pop-up Google diblokir. Buka Staging di Chrome dan izinkan pop-up untuk situs ini.',
+        'auth/popup-closed-by-user': 'Jendela login Google ditutup sebelum selesai.',
+        'auth/cancelled-popup-request': 'Permintaan login sebelumnya dibatalkan. Coba sekali lagi.',
+        'auth/unauthorized-domain': 'Domain ini belum diizinkan di Firebase Authentication Staging.',
+        'auth/invalid-api-key': 'API key Firebase Staging tidak valid.',
+        'auth/operation-not-allowed': 'Google Sign-In belum diaktifkan di Firebase Staging.',
+        'auth/network-request-failed': 'Koneksi autentikasi gagal. Periksa jaringan dan browser.',
+        'auth/web-storage-unsupported': 'Browser membatasi penyimpanan yang diperlukan untuk login.',
+      };
+      console.warn('Staging Google sign-in:', code);
+      showToast((messages[code] || 'Login Google gagal.') + ' (' + code + ')', 'error');
     }
   }, [showToast]);
 
