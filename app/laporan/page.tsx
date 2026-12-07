@@ -39,7 +39,7 @@ export default function LaporanPage() {
     totalIncome > 0 ? Math.round((netProfit / totalIncome) * 100) : 0;
 
   const propertyBreakdown = useMemo(() => {
-    return properties.map((prop) => {
+    return properties.filter(prop => propertyFilter === 'semua' || prop.id === propertyFilter).map((prop) => {
       const inc = payments
         .filter((p) => p.propertyId === prop.id)
         .reduce((a, b) => a + b.amount, 0);
@@ -59,7 +59,7 @@ export default function LaporanPage() {
         pending,
       };
     });
-  }, [properties, payments, expenses, invoices]);
+  }, [properties, payments, expenses, invoices, propertyFilter]);
 
   const categoryTotals = useMemo(() => {
     const map = new Map<string, number>();

@@ -39,6 +39,8 @@ export default function TagihanPage() {
   const [periodInput, setPeriodInput] = useState('Januari 2027');
   const [dueDateInput, setDueDateInput] = useState('2027-01-05');
 
+  const paymentInFlight = React.useRef(false);
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Transfer BCA');
   const [payDate, setPayDate] = useState('2026-12-06');
@@ -70,15 +72,25 @@ export default function TagihanPage() {
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice) return;
-    await recordPayment(
+    if (!payingInvoice || paymentInFlight.current) return;
+    paymentInFlight.current = true;
+    setPaymentSubmitting(true);
+    try {
+      await recordPayment(
       payingInvoice,
       payMethod,
       payDate,
       payMethod === 'Tunai Penjaga' ? payGuardName : undefined,
       payNotes
     );
-    setPayingInvoice(null);
+      setPayingInvoice(null);
+    } catch {
+      // Provider displays the transaction error and refreshes account data.
+      setPayingInvoice(null);
+    } finally {
+      paymentInFlight.current = false;
+      setPaymentSubmitting(false);
+    }
   };
 
   return (
@@ -408,6 +420,7 @@ export default function TagihanPage() {
             </button>
             <button
               type="submit"
+              disabled={paymentSubmitting}
               className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
               Simpan Pelunasan & Terbitkan Kwitansi

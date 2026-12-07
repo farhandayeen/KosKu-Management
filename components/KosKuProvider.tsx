@@ -12,7 +12,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  limit,
   query,
   serverTimestamp,
   setDoc,
@@ -213,7 +212,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       const fetchOwned = async <T extends { id: string }>(colName: string): Promise<T[]> => {
         try {
-          const q = query(collection(db, colName), where('ownerId', '==', uid), limit(100));
+          const q = query(collection(db, colName), where('ownerId', '==', uid));
           const snap = await getDocs(q);
           return snap.docs.map((d) => ({ ...(d.data() as Omit<T, 'id'>), id: d.id } as T));
         } catch (err) {
@@ -662,7 +661,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
     ): Promise<Payment> => {
       const id = invoice.id;
       const ownerId = user?.uid || DEMO_OWNER_ID;
-      const seq = String(payments.length + 1).padStart(3, '0');
+      // Stable per-invoice receipt identifier, independent of local payment counts.
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(invoice.id));
+      const receiptSuffix = Array.from(new Uint8Array(digest).slice(0, 12), b => b.toString(16).padStart(2, '0')).join('');
       const payment: Payment = {
         id,
         ownerId,
@@ -674,7 +675,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         method,
         guardName: guardName ? clampStr(guardName, 80) : undefined,
         notes: notes ? clampStr(notes, FIELD_LIMITS.NOTES_MAX) : 'Pelunasan tagihan sewa',
-        receiptNumber: `KWT/2026/${seq}`,
+        receiptNumber: `KWT/${paymentDate.slice(0, 4)}/${receiptSuffix}`,
       };
 
       const cashTx: GuardCashTx | null = method === 'Tunai Penjaga' && guardName ? {
@@ -714,17 +715,20 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch (err) {
+        if (user && auth.currentUser?.uid === user.uid) {
+          try { await loadUserFirestoreData(user); } catch { /* Preserve original transaction error. */ }
+        }
         showToast(err instanceof Error ? err.message : 'Pembayaran gagal disimpan.', 'error');
         throw err;
       }
-      setPayments(prev => [payment, ...prev]);
+      setPayments(prev => [payment, ...prev.filter(p => p.invoiceId !== payment.invoiceId)]);
       setInvoices(prev => prev.map(inv => inv.id === invoice.id ? { ...inv, status: 'lunas' } : inv));
       if (cashTx) setGuardCash(prev => [cashTx, ...prev]);
 
       showToast(`Pembayaran ${payment.receiptNumber} berhasil dicatat.`);
       return payment;
     },
-    [payments, showToast, user]
+    [payments, showToast, user, loadUserFirestoreData]
   );
 
   const addExpense = useCallback(
