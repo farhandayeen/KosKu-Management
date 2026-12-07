@@ -13,6 +13,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   query,
   serverTimestamp,
   setDoc,
@@ -65,6 +66,7 @@ import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } f
 
 import { sampleDocumentId } from '@/lib/transaction-utils';
 
+import { hasActiveContract } from '@/lib/crud-utils';
 function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
   const { id, ...data } = item;
   return data;
@@ -79,6 +81,7 @@ interface KosKuContextValue {
   removeProperty: (id: string) => Promise<void>;
   removeRoom: (id: string) => Promise<void>;
   removeTenant: (id: string) => Promise<void>;
+  deactivateTenant: (id: string) => Promise<void>;
   user: User | null;
   authReady: boolean;
   isLoadingData: boolean;
@@ -549,6 +552,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
     async (roomId: string, status: RoomStatus) => {
       const target = rooms.find((r) => r.id === roomId);
       if (!target) return;
+      if (tenants.some(t=>t.roomId===roomId && t.status==='aktif') && status!=='terisi') {showToast('Kamar masih memiliki penghuni aktif.','error');return;}
 
       if (user) {
         try {
@@ -564,7 +568,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       setRooms((prev) => prev.map((r) => (r.id === roomId ? { ...r, status } : r)));
       showToast(`Status kamar ${target.roomNumber} diperbarui.`);
     },
-    [rooms, showToast, user]
+    [rooms, tenants, showToast, user]
   );
 
   const addTenant = useCallback(
@@ -606,27 +610,69 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
   const addContract = useCallback(
     async (input: Omit<Contract, 'id' | 'ownerId'>) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(input.endDate) || input.endDate <= input.startDate || input.endDate < todayWita()) throw new Error('Periode kontrak tidak valid.');
       const id = makeId('ctr');
       const ownerId = user?.uid || DEMO_OWNER_ID;
-      const newItem: Contract = { ...input, id, ownerId };
-
+      const newItem: Contract = { ...input, id, ownerId, status:'aktif' };
       if (user) {
-        try {
-          await setDoc(doc(db, 'contracts', id), {
-            ...withoutId(newItem),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `contracts/${id}`);
-        }
+        await runTransaction(db, async tx => {
+          const tenantRef = doc(db,'tenants',input.tenantId);
+          const roomRef = doc(db,'rooms',input.roomId);
+          const tenant = await tx.get(tenantRef);
+          const room = await tx.get(roomRef);
+          if (!tenant.exists() || !room.exists() || tenant.data().ownerId !== ownerId || room.data().ownerId !== ownerId || tenant.data().status !== 'aktif' || tenant.data().roomId !== input.roomId || tenant.data().propertyId !== input.propertyId || room.data().propertyId !== input.propertyId || room.data().status !== 'terisi') throw new Error('Penghuni aktif dan kamar yang sesuai diperlukan.');
+          const existing = await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',ownerId)));
+          if (hasActiveContract(existing.docs.map(d=>d.data() as Contract),input.tenantId,input.roomId)) throw new Error('Penghuni atau kamar sudah memiliki kontrak aktif.');
+          // Both existing documents act as transaction locks; competing writers retry and requery.
+          tx.update(tenantRef,{updatedAt:serverTimestamp()});
+          tx.update(roomRef,{updatedAt:serverTimestamp()});
+          tx.set(doc(db,'contracts',id),{...withoutId(newItem),monthlyRent:room.data().monthlyPrice,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+        });
+        await loadUserFirestoreData(user);
+      } else {
+        const tenant=tenants.find(t=>t.id===input.tenantId && t.status==='aktif' && t.roomId===input.roomId && t.propertyId===input.propertyId);
+        const room=rooms.find(r=>r.id===input.roomId && r.propertyId===input.propertyId && r.status==='terisi');
+        if(!tenant || !room || hasActiveContract(contracts,input.tenantId,input.roomId)) throw new Error('Penghuni atau kamar tidak tersedia untuk kontrak baru.');
+        setContracts(prev=>[{...newItem,monthlyRent:room.monthlyPrice},...prev]);
       }
-
-      setContracts((prev) => [newItem, ...prev]);
       showToast('Kontrak sewa baru berhasil dibuat.');
     },
-    [showToast, user]
+    [showToast,user,tenants,rooms,contracts,loadUserFirestoreData]
   );
+
+  const deactivateTenant = async (id: string) => {
+    const target=tenants.find(t=>t.id===id);
+    if(!target || target.status!=='aktif') throw new Error('Penghuni aktif tidak ditemukan.');
+    if(user){
+      await runTransaction(db,async tx=>{
+        const tenantRef=doc(db,'tenants',id);
+        const tenant=await tx.get(tenantRef);
+        if(!tenant.exists() || tenant.data().ownerId!==user.uid || tenant.data().status!=='aktif') throw new Error('Penghuni sudah keluar atau tidak ditemukan.');
+        const roomId=tenant.data().roomId as string;
+        const roomRef=doc(db,'rooms',roomId);
+        const room=await tx.get(roomRef);
+        if(!room.exists() || room.data().ownerId!==user.uid || room.data().propertyId!==tenant.data().propertyId) throw new Error('Data kamar tidak sesuai.');
+        const [others,related]=await Promise.all([
+          getDocsFromServer(query(collection(db,'tenants'),where('ownerId','==',user.uid))),
+          getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',user.uid)))
+        ]);
+        const active=related.docs.filter(d=>d.data().tenantId===id && d.data().status!=='berakhir');
+        if(active.length>450) throw new Error('Terlalu banyak kontrak terkait untuk satu transaksi.');
+        const fresh=await Promise.all(active.map(d=>tx.get(d.ref)));
+        const occupied=others.docs.some(d=>d.id!==id && d.data().roomId===roomId && d.data().status==='aktif');
+        tx.update(tenantRef,{status:'keluar',updatedAt:serverTimestamp()});
+        for(const d of fresh) if(d.exists() && d.data().status!=='berakhir') tx.update(d.ref,{status:'berakhir',updatedAt:serverTimestamp()});
+        tx.update(roomRef,{status:room.data().status==='perbaikan'?'perbaikan':occupied?'terisi':'kosong',updatedAt:serverTimestamp()});
+      });
+      await loadUserFirestoreData(user);
+    }else{
+      const occupied=tenants.some(t=>t.id!==id && t.roomId===target.roomId && t.status==='aktif');
+      setTenants(prev=>prev.map(t=>t.id===id?{...t,status:'keluar'}:t));
+      setContracts(prev=>prev.map(c=>c.tenantId===id?{...c,status:'berakhir'}:c));
+      setRooms(prev=>prev.map(r=>r.id===target.roomId && r.status!=='perbaikan'?{...r,status:occupied?'terisi':'kosong'}:r));
+    }
+    showToast('Penghuni dinonaktifkan. Riwayat tagihan dan pembayaran tetap tersimpan.');
+  };
 
   const updateProperty = async (id: string, input: PropertyEdit) => {
     if (input.totalRooms < rooms.filter(r => r.propertyId === id).length) throw new Error('Kapasitas tidak boleh lebih kecil dari jumlah kamar terdaftar.');
@@ -691,7 +737,8 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
           ? (await getDocs(query(collection(db, 'invoices'), where('ownerId', '==', ownerId)))).docs.map(d => d.data() as Invoice)
           : invoices;
         const keys = new Set(existing.filter(i => normalizePeriod(i.period) === periodKey).map(i => i.contractId));
-        const activeContracts = contracts.filter(c => c.status !== 'berakhir');
+        const currentContracts = user ? (await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',ownerId)))).docs.map(d=>({...d.data(),id:d.id} as Contract)) : contracts;
+        const activeContracts = currentContracts.filter(c => c.status !== 'berakhir');
         for (const c of activeContracts) {
           if (keys.has(c.id)) continue;
           const suffix = await invoiceIdentity(ownerId, c.id, cleanPeriod);
@@ -1042,7 +1089,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         signOut,
         seedDemoToFirestore,
         addProperty,
-        updateProperty, updateRoom, updateTenant, removeProperty, removeRoom, removeTenant,
+        updateProperty, updateRoom, updateTenant, removeProperty, removeRoom, removeTenant, deactivateTenant,
         addRoom,
         updateRoomStatus,
         addTenant,

@@ -11,12 +11,13 @@ import { buildWhatsappHref, formatTanggalIndo } from '@/lib/format';
 import { FIELD_LIMITS } from '@/lib/types';
 
 export default function PenghuniPage() {
-  const { properties, rooms, tenants, addTenant, updateTenant, removeTenant, showToast } = useKosKu();
+  const { properties, rooms, tenants, addTenant, updateTenant, removeTenant, deactivateTenant, showToast } = useKosKu();
   const [propertyFilter, setPropertyFilter] = useState('semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deactivating,setDeactivating]=useState('');
 
   const availableRooms = useMemo(
     () => rooms.filter((r) => r.status === 'kosong'),
@@ -185,7 +186,8 @@ export default function PenghuniPage() {
                       </td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
                         <button type="button" className="mr-2 text-blue-900 underline" onClick={()=>{setEditId(tenant.id);setSelectedRoomId(tenant.roomId);setFullName(tenant.fullName);setPhone(tenant.phone);setNikLast4(tenant.nikLast4);setOccupation(tenant.occupation || '');setEmergencyContact(tenant.emergencyContact || '');setMoveInDate(tenant.moveInDate);setModalOpen(true);}}>Edit</button>
-                        <button type="button" className="mr-2 text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus penghuni ini?'))return;try{await removeTenant(tenant.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menghapus penghuni','error');}}}>Hapus</button>
+                        {tenant.status==='aktif' && <button type="button" disabled={Boolean(deactivating)} className="mr-2 text-amber-800 underline disabled:opacity-50" onClick={async()=>{if(!window.confirm('Tandai penghuni keluar dan akhiri kontrak aktif? Riwayat pembayaran tetap disimpan.'))return;setDeactivating(tenant.id);try{await deactivateTenant(tenant.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menonaktifkan penghuni','error');}finally{setDeactivating('');}}}>{deactivating===tenant.id?'Memproses...':'Nonaktifkan'}</button>}
+                        <button type="button" disabled={tenant.status==='aktif' || Boolean(deactivating)} className="mr-2 text-red-700 underline disabled:opacity-40" onClick={async()=>{if(!window.confirm('Hapus penghuni ini?'))return;try{await removeTenant(tenant.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menghapus penghuni','error');}}}>Hapus</button>
                         <StatusText
                           label={tenant.status === 'aktif' ? 'Aktif' : 'Keluar'}
                           tone={tenant.status === 'aktif' ? 'success' : 'neutral'}

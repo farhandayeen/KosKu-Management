@@ -55,5 +55,32 @@ test('KosKu rules',async t=>{
  await assertFails(updateDoc(doc(b,'rooms','crud-room'),{roomNumber:'R-03',updatedAt:serverTimestamp()}));
  await assertSucceeds(deleteDoc(ref));
  });
+ await t.test('property CRUD and tenant lifecycle preserve payment history',async()=>{
+ const property={ownerId:'owner-a',name:'Kos Uji',address:'Jalan Uji 1',city:'Jakarta',totalRooms:2,guardName:'Penjaga Uji',guardPhone:'081234567890',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ const prop=doc(a,'properties','crud-prop');
+ await assertSucceeds(setDoc(prop,property));
+ await assertSucceeds(updateDoc(prop,{name:'Kos Baru',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'properties','crud-prop'),{name:'Kos Lain',updatedAt:serverTimestamp()}));
+ const room=doc(a,'rooms','life-room');
+ await assertSucceeds(setDoc(room,{ownerId:'owner-a',propertyId:'crud-prop',roomNumber:'A1',floor:1,type:'VIP AC',monthlyPrice:1000000,status:'kosong',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ const tenant=doc(a,'tenants','life-tenant');
+ const data={ownerId:'owner-a',propertyId:'crud-prop',roomId:'life-room',fullName:'Penghuni Uji',phone:'081234567890',nikLast4:'1234',moveInDate:'2027-01-01',status:'aktif',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ await assertFails(setDoc(tenant,{...data,id:'life-tenant'}));
+ await assertSucceeds(runTransaction(a,async tx=>{await tx.get(room);tx.set(tenant,data);tx.update(room,{status:'terisi',updatedAt:serverTimestamp()});}));
+ await assertSucceeds(updateDoc(tenant,{phone:'089876543210',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'tenants','life-tenant'),{phone:'089999999999',updatedAt:serverTimestamp()}));
+ const ctr=doc(a,'contracts','life-contract');
+ const contract={ownerId:'owner-a',propertyId:'crud-prop',roomId:'life-room',tenantId:'life-tenant',startDate:'2027-01-01',endDate:'2028-01-01',billingCycle:'Bulanan',monthlyRent:1000000,depositAmount:0,status:'aktif',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ await assertFails(setDoc(ctr,{...contract,id:'life-contract'}));
+ await assertSucceeds(setDoc(ctr,contract));
+ await assertSucceeds(runTransaction(a,async tx=>{await Promise.all([tx.get(tenant),tx.get(room),tx.get(ctr)]);tx.update(tenant,{status:'keluar',updatedAt:serverTimestamp()});tx.update(room,{status:'kosong',updatedAt:serverTimestamp()});tx.update(ctr,{status:'berakhir',updatedAt:serverTimestamp()});}));
+ assert.equal((await getDoc(tenant)).data().status,'keluar');
+ assert.equal((await getDoc(room)).data().status,'kosong');
+ assert.equal((await getDoc(ctr)).data().status,'berakhir');
+ assert.equal((await getDoc(pay)).data().amount,1000000);
+ const empty=doc(a,'properties','empty-prop');
+ await assertSucceeds(setDoc(empty,property));
+ await assertSucceeds(deleteDoc(empty));
+ });
  }finally{await env.cleanup();}
 });

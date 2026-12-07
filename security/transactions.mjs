@@ -57,3 +57,12 @@ test('receipt selection never falls back to unrelated payment for explicit refer
  assert.equal(selectReceipt(p,null,'')?.id,'a');
  assert.equal(selectReceipt([...p,{id:'c',receiptNumber:'KWT-B'}],'KWT-B',''),null);
 });
+
+import {hasActiveContract} from '../lib/crud-utils.ts';
+test('active and ending contracts block same tenant or room; ended contracts do not',()=>{
+ const cs=[{tenantId:'t1',roomId:'r1',status:'aktif'},{tenantId:'t2',roomId:'r2',status:'akan_berakhir'},{tenantId:'t3',roomId:'r3',status:'berakhir'}];
+ assert.equal(hasActiveContract(cs,'t1','r9'),true);
+ assert.equal(hasActiveContract(cs,'t9','r2'),true);
+ assert.equal(hasActiveContract(cs,'t3','r3'),false);
+ assert.equal(hasActiveContract(cs,'t9','r9'),false);
+});

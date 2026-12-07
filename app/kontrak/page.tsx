@@ -10,6 +10,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { formatRupiah, formatTanggalIndo } from '@/lib/format';
 import { ContractBillingCycle, ContractStatus } from '@/lib/types';
 
+import { hasActiveContract } from '@/lib/crud-utils';
+
 export default function KontrakPage() {
   const { properties, rooms, tenants, contracts, addContract } = useKosKu();
   const [statusFilter, setStatusFilter] = useState<'semua' | ContractStatus>('semua');
@@ -17,6 +19,7 @@ export default function KontrakPage() {
   const [busy,setBusy]=useState(false);
   const {showToast}=useKosKu();
 
+  const eligibleTenants = tenants.filter(t=>t.status==='aktif' && rooms.some(r=>r.id===t.roomId && r.propertyId===t.propertyId && r.status==='terisi') && !hasActiveContract(contracts,t.id,t.roomId));
   const [tenantId, setTenantId] = useState('');
   const [billingCycle, setBillingCycle] = useState<ContractBillingCycle>('Bulanan');
   const [startDate, setStartDate] = useState('2026-12-06');
@@ -31,8 +34,8 @@ export default function KontrakPage() {
 
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
-    const tenant = tenants.find((t) => t.id === (tenantId || tenants[0]?.id));
-    if (!tenant) return;
+    const tenant = eligibleTenants.find(t=>t.id===tenantId) || eligibleTenants[0];
+    if (!tenant) {showToast('Tidak ada penghuni yang memenuhi syarat.','error');return;}
     const room = rooms.find((r) => r.id === tenant.roomId);
 
     if(busy) return;
@@ -51,7 +54,7 @@ export default function KontrakPage() {
       status: 'aktif',
     });
 
-    } catch(err){showToast('Gagal menyimpan kontrak. Periksa data dan koneksi.','error');return;}finally{setBusy(false);}
+    } catch(err){showToast(err instanceof Error?err.message:'Gagal menyimpan kontrak. Periksa data dan koneksi.','error');return;}finally{setBusy(false);}
     setModalOpen(false);
   };
 
@@ -64,10 +67,10 @@ export default function KontrakPage() {
           <button
             type="button"
             onClick={() => {
-              if (!tenantId && tenants[0]) setTenantId(tenants[0].id);
+              setTenantId(eligibleTenants[0]?.id || '');
               setModalOpen(true);
             }}
-            disabled={tenants.length === 0}
+            disabled={eligibleTenants.length === 0}
             className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -178,11 +181,11 @@ export default function KontrakPage() {
             </label>
             <select
               required
-              value={tenantId || tenants[0]?.id || ''}
+              value={eligibleTenants.some(t=>t.id===tenantId)?tenantId:eligibleTenants[0]?.id || ''}
               onChange={(e) => setTenantId(e.target.value)}
               className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
             >
-              {tenants.map((t) => {
+              {eligibleTenants.map((t) => {
                 const room = rooms.find((r) => r.id === t.roomId);
                 return (
                   <option key={t.id} value={t.id}>
