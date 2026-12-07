@@ -1,0 +1,2 @@
+const keys = ['PROJECT_ID','API_KEY','AUTH_DOMAIN','APP_ID','DATABASE_ID'];
+if (process.env.NEXT_PUBLIC_APP_ENV !== 'staging' || keys.some(k => !process.env['NEXT_PUBLIC_FIREBASE_'+k]?.trim()) || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === 'dependable-linker-s6vp2' || process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID === 'ai-studio-6233c31c-65b8-4e56-868e-379d207325ef' || process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN === 'dependable-linker-s6vp2.firebaseapp.com') { console.error('Staging Firebase configuration missing or unsafe'); process.exit(1); }

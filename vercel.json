@@ -1,5 +1,5 @@
 {
   "framework": "nextjs",
   "installCommand": "npm ci --no-audit && npm audit --omit=dev && npm audit",
-  "buildCommand": "npm run build"
+  "buildCommand": "node scripts/verify-staging.mjs && npm run build"
 }
