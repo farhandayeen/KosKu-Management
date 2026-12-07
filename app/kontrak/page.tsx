@@ -11,12 +11,17 @@ import { formatRupiah, formatTanggalIndo } from '@/lib/format';
 import { ContractBillingCycle, ContractStatus } from '@/lib/types';
 
 import { hasActiveContract } from '@/lib/crud-utils';
+import { contractDisplayStatus, addMonthsClamped } from '@/lib/billing-schedule';
+import { todayWita } from '@/lib/transaction-utils';
 
 export default function KontrakPage() {
-  const { properties, rooms, tenants, contracts, addContract } = useKosKu();
-  const [statusFilter, setStatusFilter] = useState<'semua' | ContractStatus>('semua');
+  const { properties, rooms, tenants, contracts, addContract, updateContract, endContract, removeContract } = useKosKu();
+  const [statusFilter, setStatusFilter] = useState<'semua' | ContractStatus | 'belum_mulai'>('semua');
   const [modalOpen, setModalOpen] = useState(false);
   const [busy,setBusy]=useState(false);
+  const [editId,setEditId]=useState('');
+  const [monthlyRent,setMonthlyRent]=useState('0');
+  const today=todayWita();
   const {showToast}=useKosKu();
 
   const eligibleTenants = tenants.filter(t=>t.status==='aktif' && rooms.some(r=>r.id===t.roomId && r.propertyId===t.propertyId && r.status==='terisi') && !hasActiveContract(contracts,t.id,t.roomId));
@@ -28,21 +33,22 @@ export default function KontrakPage() {
 
   const filteredContracts = useMemo(() => {
     return contracts.filter(
-      (c) => statusFilter === 'semua' || c.status === statusFilter
+      (c) => statusFilter === 'semua' || contractDisplayStatus(c,today) === statusFilter
     );
-  }, [contracts, statusFilter]);
+  }, [contracts, statusFilter,today]);
 
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     const tenant = eligibleTenants.find(t=>t.id===tenantId) || eligibleTenants[0];
-    if (!tenant) {showToast('Tidak ada penghuni yang memenuhi syarat.','error');return;}
-    const room = rooms.find((r) => r.id === tenant.roomId);
+    if (!editId && !tenant) {showToast('Tidak ada penghuni yang memenuhi syarat.','error');return;}
+    const room = rooms.find((r) => r.id === tenant?.roomId);
 
     if(busy) return;
     if(endDate <= startDate) {showToast('Tanggal akhir harus setelah tanggal mulai.','error');return;}
     setBusy(true);
     try {
-    await addContract({
+    if(editId) await updateContract(editId,{startDate,endDate,billingCycle,monthlyRent:Number(monthlyRent),depositAmount:Number(depositAmount)});
+    else if(tenant) await addContract({
       propertyId: tenant.propertyId,
       roomId: tenant.roomId,
       tenantId: tenant.id,
@@ -67,7 +73,7 @@ export default function KontrakPage() {
           <button
             type="button"
             onClick={() => {
-              setTenantId(eligibleTenants[0]?.id || '');
+              setEditId('');setTenantId(eligibleTenants[0]?.id || '');setStartDate(eligibleTenants[0]?.moveInDate || today);setEndDate(addMonthsClamped(eligibleTenants[0]?.moveInDate || today,12));
               setModalOpen(true);
             }}
             disabled={eligibleTenants.length === 0}
@@ -84,6 +90,7 @@ export default function KontrakPage() {
           [
             { value: 'semua', label: 'Semua Kontrak' },
             { value: 'aktif', label: 'Aktif' },
+            { value: 'belum_mulai', label: 'Belum Dimulai' },
             { value: 'akan_berakhir', label: 'Akan Berakhir' },
             { value: 'berakhir', label: 'Berakhir' },
           ] as const
@@ -151,9 +158,11 @@ export default function KontrakPage() {
                         {formatRupiah(ctr.depositAmount)}
                       </td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                        {ctr.status === 'aktif' ? (
+                        {ctr.status!=='berakhir' && <><button type="button" className="mr-2 text-blue-900 underline" onClick={()=>{setEditId(ctr.id);setTenantId(ctr.tenantId);setStartDate(ctr.startDate);setEndDate(ctr.endDate);setBillingCycle(ctr.billingCycle);setMonthlyRent(String(ctr.monthlyRent));setDepositAmount(String(ctr.depositAmount));setModalOpen(true);}}>Edit / Perpanjang</button><button type="button" className="mr-2 text-amber-800 underline" onClick={async()=>{if(!window.confirm('Akhiri kontrak? Riwayat tetap tersimpan.'))return;try{await endContract(ctr.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal','error');}}}>Akhiri</button></>}
+                        <button type="button" className="mr-2 text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus kontrak tanpa riwayat tagihan?'))return;try{await removeContract(ctr.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal','error');}}}>Hapus</button>
+                        {contractDisplayStatus(ctr,today)==='belum_mulai' ? <StatusText label="Belum Dimulai" tone="neutral"/> : contractDisplayStatus(ctr,today) === 'aktif' ? (
                           <StatusText label="Aktif" tone="success" />
-                        ) : ctr.status === 'akan_berakhir' ? (
+                        ) : contractDisplayStatus(ctr,today) === 'akan_berakhir' ? (
                           <StatusText label="Akan Berakhir" tone="warning" />
                         ) : (
                           <StatusText label="Berakhir" tone="neutral" />
@@ -171,7 +180,7 @@ export default function KontrakPage() {
       <ModalDialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Buat Kontrak Sewa Baru"
+        title={editId?"Edit / Perpanjang Kontrak":"Buat Kontrak Sewa Baru"}
         subtitle="Kontrak aktif menjadi dasar pembuatan tagihan bulanan otomatis."
       >
         <form onSubmit={handleCreateContract} className="space-y-4">
@@ -181,11 +190,12 @@ export default function KontrakPage() {
             </label>
             <select
               required
-              value={eligibleTenants.some(t=>t.id===tenantId)?tenantId:eligibleTenants[0]?.id || ''}
+              disabled={Boolean(editId)}
+              value={editId?tenantId:eligibleTenants.some(t=>t.id===tenantId)?tenantId:eligibleTenants[0]?.id || ''}
               onChange={(e) => setTenantId(e.target.value)}
               className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
             >
-              {eligibleTenants.map((t) => {
+              {(editId?tenants.filter(t=>t.id===tenantId):eligibleTenants).map((t) => {
                 const room = rooms.find((r) => r.id === t.roomId);
                 return (
                   <option key={t.id} value={t.id}>
@@ -203,6 +213,7 @@ export default function KontrakPage() {
               <input
                 type="date"
                 required
+                disabled={Boolean(editId)}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
@@ -252,6 +263,8 @@ export default function KontrakPage() {
             </div>
           </div>
 
+          {editId && <div><label className="block text-xs font-semibold">Tarif per bulan (Rp)</label><input type="number" min={1} max={100000000} required value={monthlyRent} onChange={e=>setMonthlyRent(e.target.value)} className="w-full border rounded-lg p-2"/></div>}
+          {editId && <p className="text-xs text-slate-500">Kontrak dengan tagihan hanya dapat diperpanjang. Koreksi tanggal mulai: hapus kontrak tanpa tagihan, kemudian buat ulang.</p>}
           <div className="pt-2 flex items-center justify-end gap-3">
             <button
               type="button"

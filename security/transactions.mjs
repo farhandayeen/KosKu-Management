@@ -66,3 +66,7 @@ test('active and ending contracts block same tenant or room; ended contracts do 
  assert.equal(hasActiveContract(cs,'t3','r3'),false);
  assert.equal(hasActiveContract(cs,'t9','r9'),false);
 });
+
+import {addMonthsClamped,contractDisplayStatus,validateContractDates} from '../lib/billing-schedule.ts';
+test('contract status H-30 and past end',()=>{const c={startDate:'2026-11-07',endDate:'2026-12-08',status:'aktif'};assert.equal(contractDisplayStatus(c,'2026-12-07'),'akan_berakhir');assert.equal(contractDisplayStatus(c,'2026-12-08'),'berakhir');assert.equal(contractDisplayStatus(c,'2026-10-07'),'belum_mulai');});
+test('contract dates reject before move-in and incomplete cycle',()=>{assert.throws(()=>validateContractDates('2026-11-07','2026-12-08','2026-12-07','Tahunan'));assert.throws(()=>validateContractDates('2026-12-07','2027-01-07','2026-12-07','Tahunan'));assert.doesNotThrow(()=>validateContractDates('2026-12-07','2027-12-07','2026-12-07','Tahunan'));assert.equal(addMonthsClamped('2027-01-31',1),'2027-02-28');});

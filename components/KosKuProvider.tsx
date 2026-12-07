@@ -67,6 +67,7 @@ import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } f
 import { sampleDocumentId } from '@/lib/transaction-utils';
 
 import { hasActiveContract } from '@/lib/crud-utils';
+import { validateContractDates } from '@/lib/billing-schedule';
 function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
   const { id, ...data } = item;
   return data;
@@ -74,7 +75,11 @@ function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
 type PropertyEdit = Pick<Property, 'name' | 'address' | 'city' | 'totalRooms' | 'guardName' | 'guardPhone'>;
 type RoomEdit = Pick<Room, 'roomNumber' | 'floor' | 'type' | 'monthlyPrice' | 'facilities'>;
 type TenantEdit = Pick<Tenant, 'fullName' | 'phone' | 'nikLast4' | 'occupation' | 'emergencyContact' | 'moveInDate'>;
+type ContractEdit = Pick<Contract,'startDate'|'endDate'|'billingCycle'|'monthlyRent'|'depositAmount'>;
 interface KosKuContextValue {
+  updateContract: (id:string, input:ContractEdit)=>Promise<void>;
+  endContract: (id:string)=>Promise<void>;
+  removeContract: (id:string)=>Promise<void>;
   updateProperty: (id: string, input: PropertyEdit) => Promise<void>;
   updateRoom: (id: string, input: RoomEdit) => Promise<void>;
   updateTenant: (id: string, input: TenantEdit) => Promise<void>;
@@ -621,6 +626,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
           const tenant = await tx.get(tenantRef);
           const room = await tx.get(roomRef);
           if (!tenant.exists() || !room.exists() || tenant.data().ownerId !== ownerId || room.data().ownerId !== ownerId || tenant.data().status !== 'aktif' || tenant.data().roomId !== input.roomId || tenant.data().propertyId !== input.propertyId || room.data().propertyId !== input.propertyId || room.data().status !== 'terisi') throw new Error('Penghuni aktif dan kamar yang sesuai diperlukan.');
+          validateContractDates(input.startDate,input.endDate,tenant.data().moveInDate,input.billingCycle);
           const existing = await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',ownerId)));
           if (hasActiveContract(existing.docs.map(d=>d.data() as Contract),input.tenantId,input.roomId)) throw new Error('Penghuni atau kamar sudah memiliki kontrak aktif.');
           // Both existing documents act as transaction locks; competing writers retry and requery.
@@ -633,12 +639,65 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         const tenant=tenants.find(t=>t.id===input.tenantId && t.status==='aktif' && t.roomId===input.roomId && t.propertyId===input.propertyId);
         const room=rooms.find(r=>r.id===input.roomId && r.propertyId===input.propertyId && r.status==='terisi');
         if(!tenant || !room || hasActiveContract(contracts,input.tenantId,input.roomId)) throw new Error('Penghuni atau kamar tidak tersedia untuk kontrak baru.');
+        validateContractDates(input.startDate,input.endDate,tenant.moveInDate,input.billingCycle);
         setContracts(prev=>[{...newItem,monthlyRent:room.monthlyPrice},...prev]);
       }
       showToast('Kontrak sewa baru berhasil dibuat.');
     },
     [showToast,user,tenants,rooms,contracts,loadUserFirestoreData]
   );
+
+  // Existing invoices are immutable here. With financial history only extend the end date.
+  const updateContract = async (id:string,input:ContractEdit) => {
+    const original=contracts.find(c=>c.id===id);
+    if(!original || original.status==='berakhir') throw new Error('Kontrak yang sudah diakhiri tidak dapat diedit.');
+    const validate=(old:Contract,moveInDate:string,hasInvoices:boolean)=>{
+      validateContractDates(input.startDate,input.endDate,moveInDate,input.billingCycle);
+      if(!Number.isFinite(input.monthlyRent)||input.monthlyRent<=0||input.monthlyRent>100000000||!Number.isFinite(input.depositAmount)||input.depositAmount<0||input.depositAmount>200000000) throw new Error('Nominal kontrak tidak valid.');
+      if(hasInvoices&&(input.startDate!==old.startDate||input.billingCycle!==old.billingCycle||input.monthlyRent!==old.monthlyRent||input.depositAmount!==old.depositAmount||input.endDate<old.endDate)) throw new Error('Kontrak memiliki riwayat tagihan. Hanya perpanjangan tanggal akhir yang diizinkan.');
+      if(input.startDate!==old.startDate) throw new Error('Koreksi tanggal mulai memerlukan pembatalan kontrak tanpa tagihan dan pembuatan ulang. Aturan database saat ini melarang perubahan tanggal mulai.');
+    };
+    if(user){
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,'contracts',id),snap=await tx.get(ref);
+        if(!snap.exists()||snap.data().ownerId!==user.uid||snap.data().status==='berakhir') throw new Error('Kontrak tidak tersedia.');
+        const old={...snap.data(),id} as Contract;
+        const tenant=await tx.get(doc(db,'tenants',old.tenantId));
+        if(!tenant.exists()||tenant.data().status!=='aktif') throw new Error('Penghuni tidak aktif.');
+        const history=await getDocsFromServer(query(collection(db,'invoices'),where('ownerId','==',user.uid),where('contractId','==',id)));
+        validate(old,tenant.data().moveInDate,!history.empty);
+        tx.update(ref,{...input,status:'aktif',updatedAt:serverTimestamp()});
+      });
+      await loadUserFirestoreData(user);
+    }else{
+      const tenant=tenants.find(t=>t.id===original.tenantId);
+      if(!tenant) throw new Error('Penghuni tidak ditemukan.');
+      validate(original,tenant.moveInDate,invoices.some(i=>i.contractId===id));
+      setContracts(prev=>prev.map(c=>c.id===id?{...c,...input,status:'aktif'}:c));
+    }
+    showToast('Kontrak diperbarui.');
+  };
+  const endContract = async(id:string)=>{
+    if(user) await runTransaction(db,async tx=>{
+      const ref=doc(db,'contracts',id),s=await tx.get(ref);
+      if(!s.exists()||s.data().ownerId!==user.uid||s.data().status==='berakhir') throw new Error('Kontrak tidak aktif.');
+      tx.update(ref,{status:'berakhir',updatedAt:serverTimestamp()});
+    });
+    setContracts(prev=>prev.map(c=>c.id===id?{...c,status:'berakhir'}:c));
+    showToast('Kontrak diakhiri. Penghuni dan riwayat tagihan tetap tersimpan.');
+  };
+  const removeContract = async(id:string)=>{
+    if(user){
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,'contracts',id),s=await tx.get(ref);
+        if(!s.exists()||s.data().ownerId!==user.uid) throw new Error('Kontrak tidak ditemukan.');
+        const history=await getDocsFromServer(query(collection(db,'invoices'),where('ownerId','==',user.uid),where('contractId','==',id)));
+        if(!history.empty) throw new Error('Kontrak memiliki riwayat tagihan dan tidak dapat dihapus.');
+        tx.delete(ref);
+      });
+    }else if(invoices.some(i=>i.contractId===id)) throw new Error('Kontrak memiliki riwayat tagihan.');
+    setContracts(prev=>prev.filter(c=>c.id!==id));showToast('Kontrak tanpa tagihan dihapus.');
+  };
 
   const deactivateTenant = async (id: string) => {
     const target=tenants.find(t=>t.id===id);
@@ -1093,7 +1152,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         addRoom,
         updateRoomStatus,
         addTenant,
-        addContract,
+        addContract, updateContract, endContract, removeContract,
         generateMonthlyInvoices,
         recordPayment,
         addExpense,
