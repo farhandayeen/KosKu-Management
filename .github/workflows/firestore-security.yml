@@ -44,3 +44,30 @@ jobs:
           echo 'Production audit: ${{ steps.audit_prod.outcome }}'
           echo 'Full audit: ${{ steps.audit_all.outcome }}'
           test '${{ steps.audit_prod.outcome }}' = success && test '${{ steps.audit_all.outcome }}' = success
+
+  persist-lockfile:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/security/dependency-remediation'
+    needs: rules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: security/dependency-remediation
+      - name: Persist previously audited lockfile once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then exit 0; fi
+          gh run download 47726563271 --name audited-package-lock --dir /tmp/kosku-lock
+          echo 'f0994b79d62d9da7dadecb2d68967ccd38eb026ae1b85ab421ea2c1776979123  /tmp/kosku-lock/package-lock.json' | sha256sum -c -
+          cp /tmp/kosku-lock/package-lock.json package-lock.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f package-lock.json
+          git commit -m 'Persist audited npm lockfile'
+          git push origin HEAD:refs/heads/security/dependency-remediation
