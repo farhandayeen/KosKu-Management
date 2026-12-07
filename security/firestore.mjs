@@ -1,7 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import assert from 'node:assert/strict';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp} from 'firebase/firestore';
+import {doc,getDoc,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp,runTransaction} from 'firebase/firestore';
 test('KosKu rules',async t=>{
  const env=await initializeTestEnvironment({projectId:'demo-kosku-security',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('firestore.rules','utf8')}});
  try{
@@ -29,5 +30,21 @@ test('KosKu rules',async t=>{
  await t.test('paid invoice delete denied',()=>assertFails(deleteDoc(inv)));
  await t.test('payment delete denied',()=>assertFails(deleteDoc(pay)));
  await t.test('payment edit denied',()=>assertFails(updateDoc(pay,{amount:1})));
+ await t.test('concurrent settlement from two sessions commits exactly once', async () => {
+ const id='invoice-race';
+ await env.withSecurityRulesDisabled(async c=>{await setDoc(doc(c.firestore(),'invoices',id),{...invoice,invoiceNumber:'INV-RACE'});});
+ const second=env.authenticatedContext('owner-a',{email_verified:true}).firestore();
+ const attempt=db=>runTransaction(db,async tx=>{
+   const ref=doc(db,'invoices',id);
+   const snap=await tx.get(ref);
+   if(snap.data().status==='lunas') throw new Error('Already paid');
+   tx.set(doc(db,'payments',id),{...payment,invoiceId:id,receiptNumber:'KWT-RACE'});
+   tx.update(ref,{status:'lunas',updatedAt:serverTimestamp()});
+ });
+ const results=await Promise.allSettled([attempt(a),attempt(second)]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal((await getDoc(doc(a,'invoices',id))).data().status,'lunas');
+ assert.equal((await getDoc(doc(a,'payments',id))).data().amount,invoice.totalAmount);
+ });
  }finally{await env.cleanup();}
 });

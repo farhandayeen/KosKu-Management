@@ -6,6 +6,8 @@ import { useKosKu } from '@/components/KosKuProvider';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { downloadCsvFile, formatRupiah } from '@/lib/format';
 
+import { sumAmounts, sumOutstanding } from '@/lib/financial-utils';
+
 export default function LaporanPage() {
   const { properties, payments, expenses, invoices } = useKosKu();
   const [propertyFilter, setPropertyFilter] = useState('semua');
@@ -27,11 +29,11 @@ export default function LaporanPage() {
   );
 
   const totalIncome = useMemo(
-    () => scopedPayments.reduce((acc, p) => acc + p.amount, 0),
+    () => sumAmounts(scopedPayments),
     [scopedPayments]
   );
   const totalExpense = useMemo(
-    () => scopedExpenses.reduce((acc, e) => acc + e.amount, 0),
+    () => sumAmounts(scopedExpenses),
     [scopedExpenses]
   );
   const netProfit = totalIncome - totalExpense;
@@ -40,15 +42,9 @@ export default function LaporanPage() {
 
   const propertyBreakdown = useMemo(() => {
     return properties.filter(prop => propertyFilter === 'semua' || prop.id === propertyFilter).map((prop) => {
-      const inc = payments
-        .filter((p) => p.propertyId === prop.id)
-        .reduce((a, b) => a + b.amount, 0);
-      const exp = expenses
-        .filter((e) => e.propertyId === prop.id)
-        .reduce((a, b) => a + b.amount, 0);
-      const pending = invoices
-        .filter((i) => i.propertyId === prop.id && i.status !== 'lunas')
-        .reduce((a, b) => a + b.totalAmount, 0);
+      const inc = sumAmounts(payments, prop.id);
+      const exp = sumAmounts(expenses, prop.id);
+      const pending = sumOutstanding(invoices, prop.id);
       return {
         id: prop.id,
         name: prop.name,

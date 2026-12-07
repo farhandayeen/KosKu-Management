@@ -8,26 +8,17 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { formatRupiah, formatTanggalIndo, terbilangRupiah } from '@/lib/format';
 
+import { selectReceipt } from '@/lib/financial-utils';
+
 function KwitansiContent() {
   const searchParams = useSearchParams();
   const initialReceipt = searchParams.get('receipt');
 
-  const { properties, rooms, tenants, invoices, payments, userProfile } = useKosKu();
-  const [selectedReceiptId, setSelectedReceiptId] = useState<string>(() => {
-    if (initialReceipt) {
-      const found = payments.find((p) => p.receiptNumber === initialReceipt);
-      if (found) return found.id;
-    }
-    return payments[0]?.id || '';
-  });
-
-  const activePayment = useMemo(() => {
-    if (initialReceipt && !selectedReceiptId) {
-      const byQuery = payments.find((p) => p.receiptNumber === initialReceipt);
-      if (byQuery) return byQuery;
-    }
-    return payments.find((p) => p.id === selectedReceiptId) || payments[0] || null;
-  }, [initialReceipt, payments, selectedReceiptId]);
+  const { properties, rooms, tenants, invoices, payments, userProfile, isLoadingData, authReady } = useKosKu();
+  const [selectedReceiptId, setSelectedReceiptId] = useState('');
+  const activePayment = useMemo(() => authReady && !isLoadingData
+    ? selectReceipt(payments, initialReceipt, selectedReceiptId) : null,
+    [authReady, isLoadingData, initialReceipt, payments, selectedReceiptId]);
 
   const tenant = activePayment
     ? tenants.find((t) => t.id === activePayment.tenantId)
@@ -60,7 +51,7 @@ function KwitansiContent() {
         />
       </div>
 
-      {payments.length === 0 ? (
+      {!authReady || isLoadingData ? <p>Memuat data kwitansi...</p> : payments.length === 0 ? (
         <EmptyState
           icon={FileCheck2}
           title="Belum Ada Kwitansi Tersedia"
@@ -105,6 +96,7 @@ function KwitansiContent() {
             </div>
           </div>
 
+          {!activePayment && <p className="lg:col-span-8 text-sm text-amber-700">Kwitansi tidak ditemukan atau nomor tidak unik. Pilih pembayaran dari daftar.</p>}
           {/* Printable Official Kwitansi Sheet */}
           {activePayment && (
             <div className="print-only-area lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 sm:p-10 space-y-8">

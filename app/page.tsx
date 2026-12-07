@@ -19,6 +19,8 @@ import {
   formatTanggalIndo,
 } from '@/lib/format';
 
+import { sumAmounts, sumOutstanding } from '@/lib/financial-utils';
+
 export default function DashboardPage() {
   const {
     properties,
@@ -75,12 +77,12 @@ export default function DashboardPage() {
   );
 
   const totalRevenue = useMemo(
-    () => filteredPayments.reduce((acc, p) => acc + p.amount, 0),
+    () => sumAmounts(filteredPayments),
     [filteredPayments]
   );
 
   const totalExpense = useMemo(
-    () => filteredExpenses.reduce((acc, e) => acc + e.amount, 0),
+    () => sumAmounts(filteredExpenses),
     [filteredExpenses]
   );
 
@@ -95,7 +97,7 @@ export default function DashboardPage() {
     [filteredInvoices]
   );
   const unpaidTotal = useMemo(
-    () => unpaidInvoices.reduce((acc, i) => acc + i.totalAmount, 0),
+    () => sumOutstanding(unpaidInvoices),
     [unpaidInvoices]
   );
 

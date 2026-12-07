@@ -35,3 +35,25 @@ test('sample IDs are stable and account scoped', async () => {
   assert.notEqual(a, await sampleDocumentId('other','prop','p1'));
   assert.match(a, /^sample-v2-[a-f0-9]{24}$/);
 });
+
+import { sumAmounts, sumOutstanding, selectReceipt } from '../lib/financial-utils.ts';
+test('financial totals reconcile across properties including zero and negative profit',()=>{
+ const payments=[{propertyId:'a',amount:3200000},{propertyId:'b',amount:1000000}];
+ const expenses=[{propertyId:'a',amount:500000},{propertyId:'b',amount:1200000}];
+ assert.equal(sumAmounts(payments),4200000);
+ assert.equal(sumAmounts(expenses),1700000);
+ assert.equal(sumAmounts(payments)-sumAmounts(expenses),2500000);
+ assert.equal(sumAmounts(payments,'b')-sumAmounts(expenses,'b'),-200000);
+ assert.equal(sumAmounts(payments,'missing'),0);
+ assert.equal(sumAmounts(payments),sumAmounts(payments,'a')+sumAmounts(payments,'b'));
+ assert.equal(sumOutstanding([{propertyId:'a',status:'lunas',totalAmount:3200000},{propertyId:'a',status:'jatuh_tempo',totalAmount:500000}]),500000);
+});
+test('receipt selection never falls back to unrelated payment for explicit reference',()=>{
+ const p=[{id:'a',receiptNumber:'KWT-A'},{id:'b',receiptNumber:'KWT-B'}];
+ assert.equal(selectReceipt(p,'KWT-B','')?.id,'b');
+ assert.equal(selectReceipt(p,'KWT-MISSING',''),null);
+ assert.equal(selectReceipt([], 'KWT-B',''),null);
+ assert.equal(selectReceipt(p,'KWT-B','a')?.id,'a');
+ assert.equal(selectReceipt(p,null,'')?.id,'a');
+ assert.equal(selectReceipt([...p,{id:'c',receiptNumber:'KWT-B'}],'KWT-B',''),null);
+});
