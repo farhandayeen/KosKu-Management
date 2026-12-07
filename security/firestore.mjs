@@ -2,7 +2,8 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {doc,getDoc,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp,runTransaction} from 'firebase/firestore';
+import {doc,getDoc,setDoc,updateDoc,deleteDoc,writeBatch,serverTimestamp,Timestamp,runTransaction,collection,query,where,getDocsFromServer} from 'firebase/firestore';
+import {hasActiveContract} from '../lib/crud-utils.ts';
 test('KosKu rules',async t=>{
  const env=await initializeTestEnvironment({projectId:'demo-kosku-security',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('firestore.rules','utf8')}});
  try{
@@ -81,6 +82,39 @@ test('KosKu rules',async t=>{
  const empty=doc(a,'properties','empty-prop');
  await assertSucceeds(setDoc(empty,property));
  await assertSucceeds(deleteDoc(empty));
+ });
+ await t.test('concurrent contract creation for same room commits exactly once',async()=>{
+ const room=doc(a,'rooms','race-room');
+ await setDoc(room,{ownerId:'owner-a',propertyId:'crud-prop',roomNumber:'RACE',floor:1,type:'VIP AC',monthlyPrice:1000000,status:'terisi',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+ for(const id of ['race-tenant-a','race-tenant-b']) await setDoc(doc(a,'tenants',id),{ownerId:'owner-a',propertyId:'crud-prop',roomId:'race-room',fullName:'Penghuni Uji',phone:'081234567890',nikLast4:'1234',moveInDate:'2027-01-01',status:'aktif',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+ const second=env.authenticatedContext('owner-a',{email_verified:true}).firestore();
+ const attempt=(db,tenantId,id)=>runTransaction(db,async tx=>{
+   const tr=doc(db,'tenants',tenantId),rr=doc(db,'rooms','race-room');
+   const ts=await tx.get(tr),rs=await tx.get(rr);
+   assert.equal(ts.data().status,'aktif');
+   assert.equal(rs.data().status,'terisi');
+   const existing=await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==','owner-a')));
+   if(hasActiveContract(existing.docs.map(d=>d.data()),tenantId,'race-room')) throw new Error('Contract already active');
+   tx.update(tr,{updatedAt:serverTimestamp()});
+   tx.update(rr,{updatedAt:serverTimestamp()});
+   tx.set(doc(db,'contracts',id),{ownerId:'owner-a',propertyId:'crud-prop',roomId:'race-room',tenantId,startDate:'2027-01-01',endDate:'2028-01-01',billingCycle:'Bulanan',monthlyRent:1000000,depositAmount:0,status:'aktif',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+ });
+ const results=await Promise.allSettled([attempt(a,'race-tenant-a','race-contract-a'),attempt(second,'race-tenant-b','race-contract-b')]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ const contracts=await getDocsFromServer(query(collection(a,'contracts'),where('ownerId','==','owner-a')));
+ assert.equal(contracts.docs.filter(d=>d.data().roomId==='race-room' && d.data().status!=='berakhir').length,1);
+ });
+ await t.test('failed atomic checkout does not partially update tenant or room',async()=>{
+ const tenant=doc(a,'tenants','race-tenant-a'),room=doc(a,'rooms','race-room');
+ const batch=writeBatch(a);
+ batch.update(tenant,{status:'keluar',updatedAt:serverTimestamp()});
+ batch.update(room,{status:'invalid',updatedAt:serverTimestamp()});
+ await assertFails(batch.commit());
+ assert.equal((await getDoc(tenant)).data().status,'aktif');
+ assert.equal((await getDoc(room)).data().status,'terisi');
+ });
+ await t.test('cross-owner CRUD deletion rejected',async()=>{
+ for(const [name,id] of [['properties','crud-prop'],['rooms','race-room'],['tenants','race-tenant-a']]) await assertFails(deleteDoc(doc(b,name,id)));
  });
  }finally{await env.cleanup();}
 });
