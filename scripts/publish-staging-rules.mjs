@@ -1,0 +1,10 @@
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const project='kosku-management-staging';
+if(process.argv.length!==3||process.argv[2]!=='--confirm-kosku-management-staging')throw Error('Explicit staging confirmation required.');
+if(process.env.FIRESTORE_EMULATOR_HOST)throw Error('Unset emulator configuration first.');
+const root=fileURLToPath(new URL('../',import.meta.url));
+const cli=fileURLToPath(new URL('../node_modules/firebase-tools/lib/bin/firebase.js',import.meta.url));
+const r=spawnSync(process.execPath,[cli,'deploy','--only','firestore:rules','--project',project,'--config','firebase.staging.json','--non-interactive'],{cwd:root,stdio:'inherit'});
+if(r.error)throw r.error;
+process.exit(r.status??1);

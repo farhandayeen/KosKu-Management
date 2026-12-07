@@ -1,0 +1,10 @@
+import {mkdtempSync,copyFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const out=mkdtempSync(join(tmpdir(),'kosku-staging-billing-'));
+for(const dir of ['scripts','lib'])mkdirSync(join(out,dir));
+for(const path of ['scripts/staging-billing-job.mjs','lib/billing-schedule.ts','lib/transaction-utils.ts'])copyFileSync(join(root,path),join(out,path));
+writeFileSync(join(out,'Dockerfile'),'FROM node:24-slim\nWORKDIR /app\nCOPY scripts ./scripts\nCOPY lib ./lib\nUSER node\nCMD ["node","scripts/staging-billing-job.mjs"]\n');
+console.log(out);

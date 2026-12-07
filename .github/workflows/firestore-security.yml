@@ -20,7 +20,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit
       - name: Transaction regression tests
-        run: node --test security/transactions.mjs
+        run: node --test security/transactions.mjs security/staging-billing-job.mjs
       - name: Verify lockfile unchanged
         run: git diff --exit-code -- package-lock.json
       - name: Audit production dependencies
