@@ -60,6 +60,8 @@ import {
   INITIAL_WHATSAPP_LOGS,
 } from '@/lib/demo-data';
 
+import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } from '@/lib/transaction-utils';
+
 interface KosKuContextValue {
   user: User | null;
   authReady: boolean;
@@ -594,61 +596,61 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
   const generateMonthlyInvoices = useCallback(
     async (period: string, dueDate: string): Promise<number> => {
-      const activeContracts = contracts.filter((c) => c.status !== 'berakhir');
-      const existingKeys = new Set(
-        invoices.filter((i) => i.period === period).map((i) => i.contractId)
-      );
-      const toCreate = activeContracts.filter((c) => !existingKeys.has(c.id));
-
-      if (toCreate.length === 0) {
-        showToast(`Semua kontrak aktif sudah memiliki tagihan untuk ${period}.`, 'info');
+      const cleanPeriod = clampStr(period, 30);
+      const periodKey = normalizePeriod(cleanPeriod);
+      if (!periodKey || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+        showToast('Periode atau tanggal jatuh tempo tidak valid.', 'error');
         return 0;
       }
-
       const ownerId = user?.uid || DEMO_OWNER_ID;
-      const created: Invoice[] = toCreate.map((c, idx) => {
-        const seq = String(invoices.length + idx + 1).padStart(3, '0');
-        return {
-          id: makeId('inv'),
-          ownerId,
-          propertyId: c.propertyId,
-          roomId: c.roomId,
-          tenantId: c.tenantId,
-          contractId: c.id,
-          invoiceNumber: `INV/${dueDate.slice(0, 4)}/${seq}`,
-          period: clampStr(period, 30),
-          dueDate,
-          roomAmount: c.monthlyRent,
-          extraAmount: 0,
-          totalAmount: c.monthlyRent,
-          status: 'belum_bayar',
-        };
-      });
-
-      if (user) {
-        try {
-          const batch = writeBatch(db);
-          for (const inv of created) {
-            const { id, ...invoiceData } = inv;
-            batch.set(doc(db, 'invoices', id), {
-              ...invoiceData,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
+      const created: Invoice[] = [];
+      try {
+        // Include legacy invoices with random IDs before creating deterministic IDs.
+        const existing = user
+          ? (await getDocs(query(collection(db, 'invoices'), where('ownerId', '==', ownerId)))).docs.map(d => d.data() as Invoice)
+          : invoices;
+        const keys = new Set(existing.filter(i => normalizePeriod(i.period) === periodKey).map(i => i.contractId));
+        const activeContracts = contracts.filter(c => c.status !== 'berakhir');
+        for (const c of activeContracts) {
+          if (keys.has(c.id)) continue;
+          const suffix = await invoiceIdentity(ownerId, c.id, cleanPeriod);
+          const id = `inv-${suffix}`;
+          const inv: Invoice = {
+            id, ownerId, propertyId: c.propertyId, roomId: c.roomId,
+            tenantId: c.tenantId, contractId: c.id,
+            invoiceNumber: `INV/${dueDate.slice(0, 4)}/${suffix}`,
+            period: cleanPeriod, dueDate, roomAmount: c.monthlyRent,
+            extraAmount: 0, totalAmount: c.monthlyRent, status: 'belum_bayar',
+          };
+          if (user) {
+            // A create-only set is enforced by rules: updating an existing invoice
+            // with a fresh createdAt is rejected. Avoid reading nonexistent documents
+            // (the current rules deny such reads).
+            const { id: invoiceId, ...data } = inv;
+            try {
+              await setDoc(doc(db, 'invoices', invoiceId), {
+                ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+              });
+            } catch (err) {
+              const latest = await getDocs(query(collection(db, 'invoices'), where('ownerId', '==', ownerId)));
+              if (!latest.docs.some(d => d.id === invoiceId)) throw err;
+              continue;
+            }
           }
-          await batch.commit();
-        } catch (err) {
-          console.error('Gagal menerbitkan tagihan:', err);
-          showToast('Gagal menerbitkan tagihan. Data belum disimpan.', 'error');
-          return 0;
+          created.push(inv);
+          keys.add(c.id);
         }
+        if (user) await loadUserFirestoreData(user);
+        else setInvoices(prev => [...created.filter(i => !prev.some(p => p.id === i.id)), ...prev]);
+        showToast(created.length ? `${created.length} tagihan berhasil dibuat.` : 'Tagihan periode ini sudah tersedia.', created.length ? 'success' : 'info');
+      } catch (err) {
+        console.error('Gagal menerbitkan tagihan:', err);
+        if (user) { try { await loadUserFirestoreData(user); } catch {} }
+        showToast('Pembuatan tagihan terhenti. Muat ulang sebelum mencoba kembali.', 'error');
       }
-
-      setInvoices((prev) => [...created, ...prev]);
-      showToast(`${created.length} tagihan otomatis berhasil dibuat untuk ${period}.`);
       return created.length;
     },
-    [contracts, invoices, showToast, user]
+    [contracts, invoices, showToast, user, loadUserFirestoreData]
   );
 
   const recordPayment = useCallback(
@@ -942,7 +944,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         rooms,
         tenants,
         contracts,
-        invoices,
+        invoices: invoices.map(inv => ({ ...inv, status: effectiveInvoiceStatus(inv, todayWita()) })),
         payments,
         expenses,
         guardCash,

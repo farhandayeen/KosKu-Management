@@ -21,6 +21,8 @@ import {
 } from '@/lib/format';
 import { Invoice, InvoiceStatus, PaymentMethod } from '@/lib/types';
 
+import { todayWita } from '@/lib/transaction-utils';
+
 export default function TagihanPage() {
   const {
     properties,
@@ -43,7 +45,7 @@ export default function TagihanPage() {
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [payingInvoice, setPayingInvoice] = useState<Invoice | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Transfer BCA');
-  const [payDate, setPayDate] = useState('2026-12-06');
+  const [payDate, setPayDate] = useState(() => todayWita());
   const [payGuardName, setPayGuardName] = useState('');
   const [payNotes, setPayNotes] = useState('');
 
@@ -65,6 +67,7 @@ export default function TagihanPage() {
   const openPayModal = (inv: Invoice) => {
     const prop = properties.find((p) => p.id === inv.propertyId);
     setPayingInvoice(inv);
+    setPayDate(todayWita());
     setPayMethod('Transfer BCA');
     setPayGuardName(prop?.guardName || '');
     setPayNotes(`Pelunasan tagihan ${inv.period}`);
