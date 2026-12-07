@@ -25,6 +25,7 @@ export default function WhatsappPage() {
     showToast,
   } = useKosKu();
 
+  const whatsappEnabled=process.env.NEXT_PUBLIC_APP_ENV==='production';
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
 
   const unpaidInvoices = useMemo(
@@ -64,6 +65,7 @@ export default function WhatsappPage() {
         description="Sesuaikan template pesan pengingat berbahasa Indonesia dan kirim langsung ke WhatsApp penghuni yang belum melunasi tagihan."
       />
 
+      {!whatsappEnabled&&<p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Mode staging: pengiriman WhatsApp dinonaktifkan untuk melindungi penghuni sungguhan. Gunakan Salin Pesan untuk menguji template. Tidak diperlukan perubahan langganan.</p>}
       {/* Template Customizer */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -137,7 +139,7 @@ export default function WhatsappPage() {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleCopy(renderedMsg)}
@@ -146,7 +148,7 @@ export default function WhatsappPage() {
                       <Copy className="w-3.5 h-3.5" />
                       <span>Salin Pesan</span>
                     </button>
-                    {tenant?.phone && (
+                    {!whatsappEnabled?<span className="text-xs text-slate-500">Kirim via WhatsApp (nonaktif di staging)</span>:tenant?.phone && (
                       <a
                         href={buildWhatsappHref(tenant.phone, renderedMsg)}
                         target="_blank"

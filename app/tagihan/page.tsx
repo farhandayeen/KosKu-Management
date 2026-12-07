@@ -36,6 +36,8 @@ export default function TagihanPage() {
     recordPayment,
   } = useKosKu();
 
+  const whatsappEnabled=process.env.NEXT_PUBLIC_APP_ENV==='production';
+  const copyReminder=async(text:string)=>{try{await navigator.clipboard.writeText(text);showToast('Pesan disalin. Pengiriman WhatsApp tidak aktif di staging.','info');}catch{showToast('Gagal menyalin pesan. Periksa izin clipboard browser.','error');}};
   const [statusFilter, setStatusFilter] = useState<'semua' | InvoiceStatus>('semua');
   const [propertyFilter, setPropertyFilter] = useState('semua');
 
@@ -125,6 +127,7 @@ export default function TagihanPage() {
         }
       />
 
+      {!whatsappEnabled&&<p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Mode staging: pengiriman WhatsApp ke penghuni dinonaktifkan. Gunakan Salin Pesan untuk memeriksa isi pengingat.</p>}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg max-w-full w-fit overflow-x-auto">
           {(
@@ -195,7 +198,7 @@ export default function TagihanPage() {
                   {inv.status==='dibatalkan' ? <span className="text-xs text-slate-500">Alasan: {inv.cancelReason} · {inv.cancelledAt?formatTanggalIndo(new Date(inv.cancelledAt.seconds*1000).toISOString().slice(0,10)):'-'}</span> : inv.status === 'lunas' ? (linkedPay ? <Link className="text-sm font-semibold text-blue-900" href={`/kwitansi?receipt=${encodeURIComponent(linkedPay.receiptNumber)}`}>Kwitansi</Link> : <span className="text-xs text-amber-700">Pembayaran belum tercatat</span>) : <>
                     {canCancel(inv)&&<button type="button" className="text-sm text-red-700 underline" onClick={()=>openCancel(inv)}>Koreksi / Batalkan</button>}
                     <button type="button" onClick={() => openPayModal(inv)} className="px-4 py-2 rounded-lg bg-[#0B1E3B] text-white text-sm font-semibold">Catat Bayar</button>
-                    {tenant?.phone && <a href={buildWhatsappHref(tenant.phone, waMessage)} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-emerald-700">WhatsApp</a>}
+                    {!whatsappEnabled?<button type="button" onClick={()=>copyReminder(waMessage)} className="text-sm font-semibold text-blue-900 underline">Salin Pesan</button>:tenant?.phone&&<a href={buildWhatsappHref(tenant.phone, waMessage)} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-emerald-700">WhatsApp</a>}
                   </>}
                 </div>
               </article>;
@@ -276,7 +279,7 @@ export default function TagihanPage() {
                         ) : (
                           <div className="inline-flex items-center gap-3">
                             {canCancel(inv)&&<button type="button" className="text-xs text-red-700 underline" onClick={()=>openCancel(inv)}>Koreksi / Batalkan</button>}
-                            {tenant?.phone && (
+                            {!whatsappEnabled?<button type="button" onClick={()=>copyReminder(waMessage)} className="text-xs font-semibold text-blue-900 underline">Salin Pesan</button>:tenant?.phone && (
                               <a
                                 href={buildWhatsappHref(tenant.phone, waMessage)}
                                 target="_blank"

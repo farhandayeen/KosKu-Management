@@ -8,7 +8,7 @@ import { StatusText } from '@/components/ui/StatusText';
 import { ModalDialog } from '@/components/ui/ModalDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { formatRupiah, formatTanggalIndo } from '@/lib/format';
-import { ContractBillingCycle, ContractStatus } from '@/lib/types';
+import { Contract, ContractBillingCycle, ContractStatus } from '@/lib/types';
 
 import { hasActiveContract } from '@/lib/crud-utils';
 import { contractDisplayStatus, addMonthsClamped } from '@/lib/billing-schedule';
@@ -23,6 +23,7 @@ export default function KontrakPage() {
   const [monthlyRent,setMonthlyRent]=useState('0');
   const today=todayWita();
   const {showToast}=useKosKu();
+  const [actionBusy,setActionBusy]=useState<string|null>(null);
 
   const eligibleTenants = tenants.filter(t=>t.status==='aktif' && rooms.some(r=>r.id===t.roomId && r.propertyId===t.propertyId && r.status==='terisi') && !hasActiveContract(contracts,t.id,t.roomId));
   const [tenantId, setTenantId] = useState('');
@@ -64,8 +65,28 @@ export default function KontrakPage() {
     setModalOpen(false);
   };
 
+  const edit=(ctr:Contract)=>{setEditId(ctr.id);setTenantId(ctr.tenantId);setStartDate(ctr.startDate);setEndDate(ctr.endDate);setBillingCycle(ctr.billingCycle);setMonthlyRent(String(ctr.monthlyRent));setDepositAmount(String(ctr.depositAmount));setModalOpen(true);};
+  const act=async(ctr:Contract,kind:'end'|'remove')=>{
+    if(actionBusy||busy)return;
+    if(!window.confirm(kind==='end'?'Akhiri kontrak? Riwayat tetap tersimpan.':'Hapus kontrak tanpa riwayat tagihan?'))return;
+    setActionBusy(ctr.id);
+    try{if(kind==='end')await endContract(ctr.id);else await removeContract(ctr.id);}
+    catch(e){showToast(e instanceof Error?e.message:'Gagal','error');}
+    finally{setActionBusy(null);}
+  };
+  const status=(ctr:Contract)=>{
+    const s=contractDisplayStatus(ctr,today);
+    return s==='belum_mulai'?<StatusText label="Belum Dimulai" tone="neutral"/>:s==='aktif'?<StatusText label="Aktif" tone="success"/>:s==='akan_berakhir'?<StatusText label="Akan Berakhir" tone="warning"/>:<StatusText label="Berakhir" tone="neutral"/>;
+  };
+  const actions=(ctr:Contract)=><div className="flex flex-wrap gap-2">
+    {ctr.status!=='berakhir'&&<>
+      <button type="button" disabled={Boolean(actionBusy)||busy} className="px-3 py-2 text-xs font-semibold text-white bg-[#0B1E3B] rounded-lg disabled:opacity-50" onClick={()=>edit(ctr)}>Edit / Perpanjang</button>
+      <button type="button" disabled={Boolean(actionBusy)||busy} className="px-3 py-2 text-xs font-semibold text-amber-800 border border-amber-200 rounded-lg disabled:opacity-50" onClick={()=>act(ctr,'end')}>Akhiri</button>
+    </>}
+    <button type="button" disabled={Boolean(actionBusy)||busy} className="px-3 py-2 text-xs font-semibold text-red-700 border border-red-200 rounded-lg disabled:opacity-50" onClick={()=>act(ctr,'remove')}>Hapus</button>
+  </div>;
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-6">
       <PageHeader
         title="Kontrak Sewa"
         description="Pantau masa berlaku perjanjian sewa, nilai uang jaminan (deposit), dan siklus penagihan per penghuni."
@@ -85,7 +106,7 @@ export default function KontrakPage() {
         }
       />
 
-      <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-full max-w-full sm:w-fit">
         {(
           [
             { value: 'semua', label: 'Semua Kontrak' },
@@ -117,8 +138,24 @@ export default function KontrakPage() {
           description="Buat perjanjian kontrak sewa untuk mengaktifkan tagihan bulanan otomatis."
         />
       ) : (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className="w-full min-w-0 max-w-full">
+          <div className="grid gap-3 lg:hidden">
+            {filteredContracts.map(ctr=>{
+              const tenant=tenants.find(t=>t.id===ctr.tenantId),prop=properties.find(p=>p.id===ctr.propertyId),room=rooms.find(r=>r.id===ctr.roomId);
+              return <article key={ctr.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="font-semibold break-words">{tenant?.fullName||'-'}</p><p className="text-xs text-slate-500 break-words">{prop?.name||'-'} · Kamar {room?.roomNumber||'-'}</p></div>{status(ctr)}</div>
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  <div className="min-w-0"><p className="text-xs text-slate-500">Mulai kontrak</p><p>{formatTanggalIndo(ctr.startDate)}</p></div>
+                  <div className="min-w-0"><p className="text-xs text-slate-500">Berakhir</p><p>{formatTanggalIndo(ctr.endDate)}</p></div>
+                  <div className="min-w-0"><p className="text-xs text-slate-500">Sewa / bulan</p><p className="font-semibold break-words">{formatRupiah(ctr.monthlyRent)}</p></div>
+                  <div className="min-w-0"><p className="text-xs text-slate-500">Deposit</p><p className="break-words">{formatRupiah(ctr.depositAmount)}</p></div>
+                  <div className="col-span-2"><p className="text-xs text-slate-500">Siklus pembayaran</p><p>{ctr.billingCycle}</p></div>
+                </div>
+                <div className="border-t border-slate-100 pt-3">{actions(ctr)}</div>
+              </article>;
+            })}
+          </div>
+          <div className="hidden lg:block bg-white border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
@@ -128,7 +165,7 @@ export default function KontrakPage() {
                   <th className="py-3 px-4">Siklus Tagih</th>
                   <th className="py-3 px-4 text-right">Sewa / Bulan</th>
                   <th className="py-3 px-4 text-right">Uang Jaminan</th>
-                  <th className="py-3 px-6 text-right">Status</th>
+                  <th className="py-3 px-4">Status</th><th className="py-3 px-4">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -157,17 +194,8 @@ export default function KontrakPage() {
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {formatRupiah(ctr.depositAmount)}
                       </td>
-                      <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                        {ctr.status!=='berakhir' && <><button type="button" className="mr-2 text-blue-900 underline" onClick={()=>{setEditId(ctr.id);setTenantId(ctr.tenantId);setStartDate(ctr.startDate);setEndDate(ctr.endDate);setBillingCycle(ctr.billingCycle);setMonthlyRent(String(ctr.monthlyRent));setDepositAmount(String(ctr.depositAmount));setModalOpen(true);}}>Edit / Perpanjang</button><button type="button" className="mr-2 text-amber-800 underline" onClick={async()=>{if(!window.confirm('Akhiri kontrak? Riwayat tetap tersimpan.'))return;try{await endContract(ctr.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal','error');}}}>Akhiri</button></>}
-                        <button type="button" className="mr-2 text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus kontrak tanpa riwayat tagihan?'))return;try{await removeContract(ctr.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal','error');}}}>Hapus</button>
-                        {contractDisplayStatus(ctr,today)==='belum_mulai' ? <StatusText label="Belum Dimulai" tone="neutral"/> : contractDisplayStatus(ctr,today) === 'aktif' ? (
-                          <StatusText label="Aktif" tone="success" />
-                        ) : contractDisplayStatus(ctr,today) === 'akan_berakhir' ? (
-                          <StatusText label="Akan Berakhir" tone="warning" />
-                        ) : (
-                          <StatusText label="Berakhir" tone="neutral" />
-                        )}
-                      </td>
+                      <td className="py-3.5 px-4">{status(ctr)}</td>
+                      <td className="py-3.5 px-4 min-w-[180px]">{actions(ctr)}</td>
                     </tr>
                   );
                 })}
