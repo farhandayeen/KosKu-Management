@@ -62,6 +62,8 @@ import {
 
 import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } from '@/lib/transaction-utils';
 
+import { sampleDocumentId } from '@/lib/transaction-utils';
+
 interface KosKuContextValue {
   user: User | null;
   authReady: boolean;
@@ -321,20 +323,33 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
   }, [loadDemoData, showToast]);
 
   const seedDemoToFirestore = useCallback(async () => {
-    if (!user || isLoadingData || properties.length > 0) return;
+    if (!user || isLoadingData || process.env.NEXT_PUBLIC_APP_ENV !== 'staging') return;
     setIsLoadingData(true);
     try {
       const uid = user.uid;
-      const propertyBatch = writeBatch(db);
-      const batch = writeBatch(db);
+      const owned = async (name: string) => (await getDocs(query(collection(db, name), where('ownerId', '==', uid)))).docs;
+      const existingProps = await owned('properties');
+      // Refuse to mix legacy or manually created data with the new recoverable seed.
+      if (existingProps.some(d => !d.id.startsWith('sample-v2-'))) {
+        showToast('Data lama dipertahankan. Pemulihan otomatis hanya tersedia untuk data contoh versi baru.', 'info');
+        return;
+      }
+      const existingIds = new Set<string>();
+      for (const name of ['properties', 'rooms', 'tenants', 'contracts', 'invoices']) {
+        for (const d of await owned(name)) existingIds.add(`${name}/${d.id}`);
+      }
+      const pending: { name: string; id: string; data: Record<string, unknown> }[] = [];
+      const addMissing = (name: string, id: string, data: Record<string, unknown>) => {
+        if (!existingIds.has(`${name}/${id}`)) pending.push({ name, id, data });
+      };
       const idMap: Record<string, string> = {};
 
       // Seed <= 3 properties, <= 6 rooms, <= 4 tenants, <= 4 contracts, <= 4 invoices
       const sampleProps = INITIAL_PROPERTIES.slice(0, 3);
       for (const p of sampleProps) {
-        const newId = makeId('prop');
+        const newId = await sampleDocumentId(uid, 'prop', p.id);
         idMap[p.id] = newId;
-        propertyBatch.set(doc(db, 'properties', newId), {
+        addMissing('properties', newId, {
           ownerId: uid,
           name: clampStr(p.name, FIELD_LIMITS.NAME_MAX),
           address: clampStr(p.address, FIELD_LIMITS.ADDRESS_MAX),
@@ -349,9 +364,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       const sampleRooms = INITIAL_ROOMS.filter((r) => idMap[r.propertyId]).slice(0, 6);
       for (const r of sampleRooms) {
-        const newId = makeId('room');
+        const newId = await sampleDocumentId(uid, 'room', r.id);
         idMap[r.id] = newId;
-        batch.set(doc(db, 'rooms', newId), {
+        addMissing('rooms', newId, {
           ownerId: uid,
           propertyId: idMap[r.propertyId],
           roomNumber: clampStr(r.roomNumber, FIELD_LIMITS.ROOM_NUMBER_MAX),
@@ -367,9 +382,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       const sampleTenants = INITIAL_TENANTS.filter((t) => idMap[t.roomId]).slice(0, 4);
       for (const t of sampleTenants) {
-        const newId = makeId('ten');
+        const newId = await sampleDocumentId(uid, 'ten', t.id);
         idMap[t.id] = newId;
-        batch.set(doc(db, 'tenants', newId), {
+        addMissing('tenants', newId, {
           ownerId: uid,
           propertyId: idMap[t.propertyId],
           roomId: idMap[t.roomId],
@@ -387,9 +402,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       const sampleContracts = INITIAL_CONTRACTS.filter((c) => idMap[c.tenantId]).slice(0, 4);
       for (const c of sampleContracts) {
-        const newId = makeId('ctr');
+        const newId = await sampleDocumentId(uid, 'ctr', c.id);
         idMap[c.id] = newId;
-        batch.set(doc(db, 'contracts', newId), {
+        addMissing('contracts', newId, {
           ownerId: uid,
           propertyId: idMap[c.propertyId],
           roomId: idMap[c.roomId],
@@ -407,9 +422,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       const sampleInvoices = INITIAL_INVOICES.filter((i) => idMap[i.contractId]).slice(0, 4);
       for (const inv of sampleInvoices) {
-        const newId = makeId('inv');
+        const newId = await sampleDocumentId(uid, 'inv', inv.id);
         idMap[inv.id] = newId;
-        batch.set(doc(db, 'invoices', newId), {
+        addMissing('invoices', newId, {
           ownerId: uid,
           propertyId: idMap[inv.propertyId],
           roomId: idMap[inv.roomId],
@@ -427,14 +442,21 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      await propertyBatch.commit();
-      await batch.commit();
+      // Write parents first. Rules reject overwriting existing createdAt.
+      for (const item of pending) {
+        try {
+          await setDoc(doc(db, item.name, item.id), item.data);
+        } catch (err) {
+          const latest = await owned(item.name);
+          if (!latest.some(d => d.id === item.id)) throw err;
+        }
+      }
       await loadUserFirestoreData(user);
       showToast('Data contoh berhasil disimpan ke akun Cloud Firestore Anda.', 'success');
     } catch (err) {
       console.error('Gagal memuat data contoh:', err);
       await loadUserFirestoreData(user);
-      showToast('Gagal memuat seluruh data contoh. Periksa data yang sudah tersimpan sebelum mencoba lagi.', 'error');
+      showToast('Pemuatan data contoh terhenti. Coba lagi untuk melanjutkan tanpa menimpa data lama.', 'error');
     } finally {
       setIsLoadingData(false);
     }
@@ -866,6 +888,10 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
   const addWhatsappLog = useCallback(
     async (input: Omit<WhatsappLog, 'id' | 'ownerId'>) => {
+      if (process.env.NEXT_PUBLIC_APP_ENV !== 'production') {
+        showToast('WhatsApp dinonaktifkan di staging.', 'info');
+        return;
+      }
       const id = makeId('wa');
       const ownerId = user?.uid || DEMO_OWNER_ID;
       const newItem: WhatsappLog = {

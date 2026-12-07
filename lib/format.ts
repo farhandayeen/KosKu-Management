@@ -30,6 +30,7 @@ export function normalizeWhatsappNumber(phone: string): string {
 }
 
 export function buildWhatsappHref(phone: string, message: string): string {
+  if (process.env.NEXT_PUBLIC_APP_ENV !== 'production') return '#whatsapp-disabled-in-staging';
   const normalized = normalizeWhatsappNumber(phone);
   return `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
 }
@@ -92,16 +93,9 @@ export function terbilangRupiah(amount: number): string {
 }
 
 export function downloadCsvFile(filename: string, headers: string[], rows: (string | number)[][]): void {
-  const escapeCell = (cell: string | number) => {
-    const str = String(cell ?? '');
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
   const csvContent = [
-    headers.map(escapeCell).join(','),
-    ...rows.map((row) => row.map(escapeCell).join(',')),
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
   ].join('\n');
 
   const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -113,4 +107,10 @@ export function downloadCsvFile(filename: string, headers: string[], rows: (stri
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function escapeCsvCell(cell: string | number): string {
+  const raw = String(cell ?? '');
+  const safe = typeof cell === 'string' && /^(?:\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|[\t\r\n])/.test(raw) ? "'" + raw : raw;
+  return '"' + safe.replace(/"/g, '""') + '"';
 }
