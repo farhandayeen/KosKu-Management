@@ -70,3 +70,35 @@ test('active and ending contracts block same tenant or room; ended contracts do 
 import {addMonthsClamped,contractDisplayStatus,validateContractDates} from '../lib/billing-schedule.ts';
 test('contract status H-30 and past end',()=>{const c={startDate:'2026-11-07',endDate:'2026-12-08',status:'aktif'};assert.equal(contractDisplayStatus(c,'2026-12-07'),'akan_berakhir');assert.equal(contractDisplayStatus(c,'2026-12-08'),'berakhir');assert.equal(contractDisplayStatus(c,'2026-10-07'),'belum_mulai');});
 test('contract dates reject before move-in and incomplete cycle',()=>{assert.throws(()=>validateContractDates('2026-11-07','2026-12-08','2026-12-07','Tahunan'));assert.throws(()=>validateContractDates('2026-12-07','2027-01-07','2026-12-07','Tahunan'));assert.doesNotThrow(()=>validateContractDates('2026-12-07','2027-12-07','2026-12-07','Tahunan'));assert.equal(addMonthsClamped('2027-01-31',1),'2027-02-28');});
+
+import {dueCycles,hasLegacyBilling,overlapsBilledCycle} from '../lib/billing-schedule.ts';
+const billingCase={startDate:'2026-12-07',endDate:'2028-12-07',status:'aktif',billingCycle:'Bulanan',monthlyRent:150000};
+test('individual billing H-7 and anchored due dates',()=>{
+ assert.deepEqual(dueCycles(billingCase,'2026-12-07','2026-11-29'),[]);
+ assert.equal(dueCycles(billingCase,'2026-12-07','2026-11-30')[0].dueDate,'2026-12-07');
+ assert.equal(dueCycles(billingCase,'2026-12-07','2026-12-30').length,1);
+ assert.deepEqual(dueCycles(billingCase,'2026-12-07','2026-12-31').map(x=>x.dueDate),['2026-12-07','2027-01-07']);
+ assert.equal(dueCycles({...billingCase,startDate:'2026-12-12'},'2026-12-12','2027-01-05').at(-1).dueDate,'2027-01-12');
+});
+test('quarterly and annual full-cycle charge',()=>{
+ assert.equal(dueCycles({...billingCase,billingCycle:'3 Bulanan'},'2026-12-07','2027-02-28').at(-1).amount,450000);
+ assert.equal(dueCycles({...billingCase,billingCycle:'Tahunan'},'2026-12-07','2027-11-30').at(-1).amount,1800000);
+});
+test('invalid contract and expired or partial final cycles are not billed',()=>{
+ assert.deepEqual(dueCycles({...billingCase,startDate:'2026-11-07',endDate:'2026-12-08',billingCycle:'Tahunan'},'2026-12-07','2026-12-07'),[]);
+ assert.deepEqual(dueCycles({...billingCase,endDate:'2027-01-07'},'2026-12-07','2027-01-07'),[]);
+ assert.deepEqual(dueCycles({...billingCase,endDate:'2027-01-08'},'2026-12-07','2027-01-07'),[]);
+ assert.deepEqual(dueCycles({...billingCase,status:'berakhir'},'2026-12-07','2026-12-07'),[]);
+});
+test('month-end anniversary is anchored, not drifted',()=>{
+ const c={...billingCase,startDate:'2027-01-31',endDate:'2027-04-30'};
+ assert.equal(dueCycles(c,'2027-01-31','2027-02-21').at(-1).dueDate,'2027-02-28');
+ assert.equal(dueCycles(c,'2027-01-31','2027-03-24').at(-1).dueDate,'2027-03-31');
+});
+test('existing overlapping invoices and ambiguous legacy periods are detected',()=>{
+ const cycle=dueCycles(billingCase,'2026-12-07','2026-12-07')[0];
+ assert.equal(hasLegacyBilling([{period:'Desember 2026',dueDate:'2026-12-05'}]),true);
+ assert.equal(hasLegacyBilling([cycle]),false);
+ assert.equal(overlapsBilledCycle(cycle,[cycle]),true);
+ assert.equal(overlapsBilledCycle(cycle,[{period:'2027-01-07 / 2027-02-07',dueDate:'2027-01-07'}]),false);
+});

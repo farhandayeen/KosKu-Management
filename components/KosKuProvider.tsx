@@ -62,12 +62,12 @@ import {
   INITIAL_WHATSAPP_LOGS,
 } from '@/lib/demo-data';
 
-import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } from '@/lib/transaction-utils';
+import { invoiceIdentity, effectiveInvoiceStatus, todayWita } from '@/lib/transaction-utils';
 
 import { sampleDocumentId } from '@/lib/transaction-utils';
 
 import { hasActiveContract } from '@/lib/crud-utils';
-import { validateContractDates } from '@/lib/billing-schedule';
+import { validateContractDates, dueCycles, hasLegacyBilling, overlapsBilledCycle } from '@/lib/billing-schedule';
 function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
   const { id, ...data } = item;
   return data;
@@ -113,7 +113,7 @@ interface KosKuContextValue {
   updateRoomStatus: (roomId: string, status: RoomStatus) => Promise<void>;
   addTenant: (input: Omit<Tenant, 'id' | 'ownerId'>) => Promise<void>;
   addContract: (input: Omit<Contract, 'id' | 'ownerId'>) => Promise<void>;
-  generateMonthlyInvoices: (period: string, dueDate: string) => Promise<number>;
+  generateMonthlyInvoices: (period?: string, dueDate?: string) => Promise<number>;
   recordPayment: (
     invoice: Invoice,
     method: Payment['method'],
@@ -781,63 +781,62 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
     setTenants(prev=>prev.filter(t=>t.id!==id)); showToast('Penghuni dihapus.');
   };
   const generateMonthlyInvoices = useCallback(
-    async (period: string, dueDate: string): Promise<number> => {
-      const cleanPeriod = clampStr(period, 30);
-      const periodKey = normalizePeriod(cleanPeriod);
-      if (!periodKey || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-        showToast('Periode atau tanggal jatuh tempo tidak valid.', 'error');
-        return 0;
-      }
-      const ownerId = user?.uid || DEMO_OWNER_ID;
-      const created: Invoice[] = [];
-      try {
-        // Include legacy invoices with random IDs before creating deterministic IDs.
-        const existing = user
-          ? (await getDocs(query(collection(db, 'invoices'), where('ownerId', '==', ownerId)))).docs.map(d => d.data() as Invoice)
-          : invoices;
-        const keys = new Set(existing.filter(i => normalizePeriod(i.period) === periodKey).map(i => i.contractId));
-        const currentContracts = user ? (await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',ownerId)))).docs.map(d=>({...d.data(),id:d.id} as Contract)) : contracts;
-        const activeContracts = currentContracts.filter(c => c.status !== 'berakhir');
-        for (const c of activeContracts) {
-          if (keys.has(c.id)) continue;
-          const suffix = await invoiceIdentity(ownerId, c.id, cleanPeriod);
-          const id = `inv-${suffix}`;
-          const inv: Invoice = {
-            id, ownerId, propertyId: c.propertyId, roomId: c.roomId,
-            tenantId: c.tenantId, contractId: c.id,
-            invoiceNumber: `INV/${dueDate.slice(0, 4)}/${suffix}`,
-            period: cleanPeriod, dueDate, roomAmount: c.monthlyRent,
-            extraAmount: 0, totalAmount: c.monthlyRent, status: 'belum_bayar',
-          };
-          if (user) {
-            // A create-only set is enforced by rules: updating an existing invoice
-            // with a fresh createdAt is rejected. Avoid reading nonexistent documents
-            // (the current rules deny such reads).
-            const { id: invoiceId, ...data } = inv;
-            try {
-              await setDoc(doc(db, 'invoices', invoiceId), {
-                ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-              });
-            } catch (err) {
-              const latest = await getDocs(query(collection(db, 'invoices'), where('ownerId', '==', ownerId)));
-              if (!latest.docs.some(d => d.id === invoiceId)) throw err;
-              continue;
+    async ():Promise<number>=>{
+      const ownerId=user?.uid||DEMO_OWNER_ID;
+      const today=todayWita();
+      let created=0,review=0;
+      const demoCreated:Invoice[]=[];
+      const buildInvoice=async(c:Contract,cycle:ReturnType<typeof dueCycles>[number]):Promise<Invoice>=>{
+        const suffix=await invoiceIdentity(ownerId,c.id,cycle.dueDate);
+        return {id:'inv-'+suffix,ownerId,propertyId:c.propertyId,roomId:c.roomId,tenantId:c.tenantId,contractId:c.id,invoiceNumber:'INV/'+cycle.dueDate.slice(0,4)+'/'+suffix,period:cycle.period,dueDate:cycle.dueDate,roomAmount:cycle.amount,extraAmount:0,totalAmount:cycle.amount,status:'belum_bayar'};
+      };
+      try{
+        const current=user?(await getDocsFromServer(query(collection(db,'contracts'),where('ownerId','==',ownerId)))).docs.map(d=>({...d.data(),id:d.id} as Contract)):contracts;
+        for(const candidate of current){
+          if(candidate.status==='berakhir'||candidate.endDate<=today)continue;
+          if(user){
+            const result=await runTransaction(db,async tx=>{
+              const ref=doc(db,'contracts',candidate.id),snap=await tx.get(ref);
+              if(!snap.exists()||snap.data().ownerId!==ownerId||snap.data().status==='berakhir')return {count:0,review:false};
+              const contract={...snap.data(),id:snap.id} as Contract;
+              const tenant=await tx.get(doc(db,'tenants',contract.tenantId));
+              if(!tenant.exists()||tenant.data().ownerId!==ownerId||tenant.data().status!=='aktif'||tenant.data().roomId!==contract.roomId||tenant.data().propertyId!==contract.propertyId)return {count:0,review:true};
+              const history=await getDocsFromServer(query(collection(db,'invoices'),where('ownerId','==',ownerId),where('contractId','==',contract.id)));
+              const rows=history.docs.map(d=>d.data() as Invoice);
+              if(hasLegacyBilling(rows))return {count:0,review:true};
+              try{validateContractDates(contract.startDate,contract.endDate,tenant.data().moveInDate,contract.billingCycle);}catch{return {count:0,review:true};}
+              const cycles=dueCycles(contract,tenant.data().moveInDate,today).filter(c=>!overlapsBilledCycle(c,rows));
+              if(!cycles.length)return {count:0,review:false};
+              // Shared contract lock serializes generation, editing, checkout and deletion.
+              tx.update(ref,{updatedAt:serverTimestamp()});
+              for(const cycle of cycles){
+                const inv=await buildInvoice(contract,cycle);
+                tx.set(doc(db,'invoices',inv.id),{...withoutId(inv),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+              }
+              return {count:cycles.length,review:false};
+            });
+            created+=result.count;if(result.review)review++;
+          }else{
+            const tenant=tenants.find(t=>t.id===candidate.tenantId&&t.status==='aktif'&&t.roomId===candidate.roomId&&t.propertyId===candidate.propertyId);
+            const rows=[...invoices,...demoCreated].filter(i=>i.contractId===candidate.id);
+            if(!tenant||hasLegacyBilling(rows)){review++;continue;}
+            try{validateContractDates(candidate.startDate,candidate.endDate,tenant.moveInDate,candidate.billingCycle);}catch{review++;continue;}
+            for(const cycle of dueCycles(candidate,tenant.moveInDate,today)){
+              if(overlapsBilledCycle(cycle,rows))continue;
+              demoCreated.push(await buildInvoice(candidate,cycle));created++;
             }
           }
-          created.push(inv);
-          keys.add(c.id);
         }
-        if (user) await loadUserFirestoreData(user);
-        else setInvoices(prev => [...created.filter(i => !prev.some(p => p.id === i.id)), ...prev]);
-        showToast(created.length ? `${created.length} tagihan berhasil dibuat.` : 'Tagihan periode ini sudah tersedia.', created.length ? 'success' : 'info');
-      } catch (err) {
-        console.error('Gagal menerbitkan tagihan:', err);
-        if (user) { try { await loadUserFirestoreData(user); } catch {} }
-        showToast('Pembuatan tagihan terhenti. Muat ulang sebelum mencoba kembali.', 'error');
+        if(user)await loadUserFirestoreData(user);
+        else setInvoices(prev=>[...demoCreated.filter(i=>!prev.some(p=>p.id===i.id)),...prev]);
+        showToast(`${created} tagihan diterbitkan.${review?' '+review+' kontrak perlu ditinjau (data lama atau tidak sesuai).':''}`,review?'info':created?'success':'info');
+      }catch(err){
+        console.error('Gagal menerbitkan tagihan:',err);
+        if(user){try{await loadUserFirestoreData(user);}catch{}}
+        showToast('Penerbitan terhenti. Muat ulang sebelum mencoba lagi. Tagihan yang sudah terbit tetap tersimpan.','error');
       }
-      return created.length;
-    },
-    [contracts, invoices, showToast, user, loadUserFirestoreData]
+      return created;
+    },[contracts,tenants,invoices,showToast,user,loadUserFirestoreData]
   );
 
   const recordPayment = useCallback(

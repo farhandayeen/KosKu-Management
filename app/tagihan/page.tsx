@@ -38,8 +38,8 @@ export default function TagihanPage() {
   const [propertyFilter, setPropertyFilter] = useState('semua');
 
   const [genModalOpen, setGenModalOpen] = useState(false);
-  const [periodInput, setPeriodInput] = useState('Januari 2027');
-  const [dueDateInput, setDueDateInput] = useState('2027-01-05');
+  const [generating,setGenerating]=useState(false);
+  const generatingRef=React.useRef(false);
 
   const paymentInFlight = React.useRef(false);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
@@ -59,9 +59,9 @@ export default function TagihanPage() {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!periodInput.trim()) return;
-    await generateMonthlyInvoices(periodInput.trim(), dueDateInput);
-    setGenModalOpen(false);
+    if(generatingRef.current)return;
+    generatingRef.current=true;setGenerating(true);
+    try{await generateMonthlyInvoices();setGenModalOpen(false);}finally{generatingRef.current=false;setGenerating(false);}
   };
 
   const openPayModal = (inv: Invoice) => {
@@ -99,8 +99,8 @@ export default function TagihanPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Tagihan Bulanan Otomatis"
-        description="Terbitkan tagihan sewa massal berdasarkan kontrak aktif, pantau jatuh tempo, dan catat pelunasan."
+        title="Tagihan Sewa Individual"
+        description="Tagihan berdasarkan tanggal awal sewa, siklus kontrak dan jatuh tempo masing-masing penghuni."
         actions={
           <button
             type="button"
@@ -108,7 +108,7 @@ export default function TagihanPage() {
             className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <CalendarPlus className="w-4 h-4 shrink-0" />
-            <span>Buat Tagihan Otomatis</span>
+            <span>Periksa & Terbitkan Tagihan</span>
           </button>
         }
       />
@@ -157,7 +157,7 @@ export default function TagihanPage() {
         <EmptyState
           icon={ReceiptText}
           title="Belum Ada Tagihan Sesuai Filter"
-          description="Gunakan tombol Buat Tagihan Otomatis untuk menerbitkan tagihan bulanan bagi seluruh kontrak aktif."
+          description="Gunakan tombol Periksa & Terbitkan Tagihan untuk menerbitkan tagihan bulanan bagi seluruh kontrak aktif."
         />
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -295,35 +295,15 @@ export default function TagihanPage() {
       <ModalDialog
         open={genModalOpen}
         onClose={() => setGenModalOpen(false)}
-        title="Terbitkan Tagihan Bulanan Otomatis"
-        subtitle="Sistem akan membuat tagihan untuk seluruh kontrak aktif yang belum tertagih pada periode ini."
+        title="Terbitkan Tagihan Sewa Individual"
+        subtitle="Periksa jadwal kontrak masing-masing penghuni. Tagihan muncul mulai H-7 sebelum jatuh tempo."
       >
         <form onSubmit={handleGenerate} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Periode Tagihan
-            </label>
-            <input
-              type="text"
-              required
-              maxLength={30}
-              value={periodInput}
-              onChange={(e) => setPeriodInput(e.target.value)}
-              placeholder="Januari 2027"
-              className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Tanggal Jatuh Tempo
-            </label>
-            <input
-              type="date"
-              required
-              value={dueDateInput}
-              onChange={(e) => setDueDateInput(e.target.value)}
-              className="w-full h-10 px-3 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
-            />
+          <div className="text-sm text-slate-600 space-y-2">
+            <p>Tanggal pemeriksaan (WITA): {formatTanggalIndo(todayWita())}</p>
+            <p>Jatuh tempo mengikuti tanggal mulai kontrak. Nominal dihitung untuk siklus 1, 3, atau 12 bulan yang tercakup penuh dalam kontrak.</p>
+            <p>Tagihan lama dengan periode ambigu harus diperiksa sebelum tagihan baru dibuat. Tidak ada penghapusan atau perubahan tagihan lama.</p>
+            <p>Penjadwal server belum diaktifkan; gunakan tombol ini untuk menerbitkan tagihan yang memenuhi syarat.</p>
           </div>
           <div className="pt-2 flex items-center justify-end gap-3">
             <button
@@ -334,10 +314,10 @@ export default function TagihanPage() {
               Batal
             </button>
             <button
-              type="submit"
+              type="submit" disabled={generating}
               className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
-              Terbitkan Tagihan
+              {generating?'Memeriksa...':'Terbitkan Tagihan'}
             </button>
           </div>
         </form>
