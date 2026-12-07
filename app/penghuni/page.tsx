@@ -11,10 +11,12 @@ import { buildWhatsappHref, formatTanggalIndo } from '@/lib/format';
 import { FIELD_LIMITS } from '@/lib/types';
 
 export default function PenghuniPage() {
-  const { properties, rooms, tenants, addTenant } = useKosKu();
+  const { properties, rooms, tenants, addTenant, updateTenant, removeTenant, showToast } = useKosKu();
   const [propertyFilter, setPropertyFilter] = useState('semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editId, setEditId] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const availableRooms = useMemo(
     () => rooms.filter((r) => r.status === 'kosong'),
@@ -51,17 +53,20 @@ export default function PenghuniPage() {
     const room = rooms.find((r) => r.id === (selectedRoomId || availableRooms[0]?.id));
     if (!room || !fullName.trim() || !phone.trim() || !/^\d{4}$/.test(nikLast4)) return;
 
-    await addTenant({
-      propertyId: room.propertyId,
-      roomId: room.id,
+    if (busy) return;
+    setBusy(true);
+    try {
+    const fields = {
       fullName: fullName.trim(),
       phone: phone.trim(),
       nikLast4,
       occupation: occupation.trim() || 'Karyawan Swasta',
       emergencyContact: emergencyContact.trim() || '-',
       moveInDate,
-      status: 'aktif',
-    });
+    };
+    if(editId) await updateTenant(editId,fields);
+    else await addTenant({...fields,propertyId:room.propertyId,roomId:room.id,status:'aktif'});
+    } catch(err) { showToast(err instanceof Error && !err.message.startsWith('{') ? err.message : 'Gagal menyimpan penghuni. Periksa data dan koneksi.','error'); return; } finally {setBusy(false);}
 
     setFullName('');
     setPhone('');
@@ -80,12 +85,13 @@ export default function PenghuniPage() {
           <button
             type="button"
             onClick={() => {
+              setEditId(''); setFullName('');setPhone('');setNikLast4('');setOccupation('');setEmergencyContact('');setSelectedRoomId(availableRooms[0]?.id || '');
               if (!selectedRoomId && availableRooms[0]) {
                 setSelectedRoomId(availableRooms[0].id);
               }
               setModalOpen(true);
             }}
-            disabled={rooms.length === 0}
+            disabled={availableRooms.length === 0}
             className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -178,6 +184,8 @@ export default function PenghuniPage() {
                         {tenant.emergencyContact}
                       </td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                        <button type="button" className="mr-2 text-blue-900 underline" onClick={()=>{setEditId(tenant.id);setSelectedRoomId(tenant.roomId);setFullName(tenant.fullName);setPhone(tenant.phone);setNikLast4(tenant.nikLast4);setOccupation(tenant.occupation || '');setEmergencyContact(tenant.emergencyContact || '');setMoveInDate(tenant.moveInDate);setModalOpen(true);}}>Edit</button>
+                        <button type="button" className="mr-2 text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus penghuni ini?'))return;try{await removeTenant(tenant.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menghapus penghuni','error');}}}>Hapus</button>
                         <StatusText
                           label={tenant.status === 'aktif' ? 'Aktif' : 'Keluar'}
                           tone={tenant.status === 'aktif' ? 'success' : 'neutral'}
@@ -195,7 +203,7 @@ export default function PenghuniPage() {
       <ModalDialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Daftarkan Penghuni Baru"
+        title={editId ? "Edit Penghuni" : "Daftarkan Penghuni Baru"}
         subtitle="Pilih unit kamar kosong dan isi data penghuni untuk pencatatan resmi."
       >
         <form onSubmit={handleCreateTenant} className="space-y-4">
@@ -205,11 +213,12 @@ export default function PenghuniPage() {
             </label>
             <select
               required
-              value={selectedRoomId || availableRooms[0]?.id || rooms[0]?.id || ''}
+              disabled={Boolean(editId)}
+              value={selectedRoomId || availableRooms[0]?.id || ''}
               onChange={(e) => setSelectedRoomId(e.target.value)}
               className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
             >
-              {(availableRooms.length > 0 ? availableRooms : rooms).map((r) => {
+              {(editId ? rooms.filter(r=>r.id===selectedRoomId) : availableRooms).map((r) => {
                 const prop = properties.find((p) => p.id === r.propertyId);
                 return (
                   <option key={r.id} value={r.id}>
@@ -316,7 +325,7 @@ export default function PenghuniPage() {
               Batal
             </button>
             <button
-              type="submit"
+              type="submit" disabled={busy}
               className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
               Daftarkan Penghuni

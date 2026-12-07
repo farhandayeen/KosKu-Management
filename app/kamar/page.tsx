@@ -11,11 +11,13 @@ import { formatRupiah } from '@/lib/format';
 import { FIELD_LIMITS, RoomStatus, RoomType } from '@/lib/types';
 
 export default function KamarPage() {
-  const { properties, rooms, tenants, addRoom, updateRoomStatus } = useKosKu();
+  const { properties, rooms, tenants, addRoom, updateRoomStatus, updateRoom, removeRoom, showToast } = useKosKu();
   const [propertyFilter, setPropertyFilter] = useState('semua');
   const [statusFilter, setStatusFilter] = useState<'semua' | RoomStatus>('semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editId, setEditId] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const [propertyId, setPropertyId] = useState(properties[0]?.id || '');
   const [roomNumber, setRoomNumber] = useState('');
@@ -44,15 +46,19 @@ export default function KamarPage() {
     e.preventDefault();
     const targetPropId = propertyId || properties[0]?.id;
     if (!targetPropId || !roomNumber.trim()) return;
-    await addRoom({
-      propertyId: targetPropId,
+    if (busy) return;
+    setBusy(true);
+    try {
+    const fields = {
       roomNumber: roomNumber.trim(),
       floor: Math.max(1, Math.min(50, Number(floor) || 1)),
       type: roomType,
       monthlyPrice: Math.max(100000, Number(monthlyPrice) || 1500000),
       facilities: facilities.trim(),
-      status: 'kosong',
-    });
+    };
+    if (editId) await updateRoom(editId, fields);
+    else await addRoom({...fields, propertyId: targetPropId, status:'kosong'});
+    } catch (err) { showToast(err instanceof Error && !err.message.startsWith('{') ? err.message : 'Gagal menyimpan kamar. Periksa data dan koneksi.', 'error'); return; } finally { setBusy(false); }
     setRoomNumber('');
     setModalOpen(false);
   };
@@ -66,6 +72,7 @@ export default function KamarPage() {
           <button
             type="button"
             onClick={() => {
+              setEditId(''); setRoomNumber(''); setFloor('1'); setRoomType('VIP AC'); setMonthlyPrice('2500000'); setFacilities('');
               if (!propertyId && properties[0]) setPropertyId(properties[0].id);
               setModalOpen(true);
             }}
@@ -194,6 +201,8 @@ export default function KamarPage() {
                         {formatRupiah(room.monthlyPrice)}
                       </td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                        <button type="button" className="mr-2 text-blue-900 underline" onClick={()=>{setEditId(room.id);setPropertyId(room.propertyId);setRoomNumber(room.roomNumber);setFloor(String(room.floor));setRoomType(room.type);setMonthlyPrice(String(room.monthlyPrice));setFacilities(room.facilities || '');setModalOpen(true);}}>Edit</button>
+                        <button type="button" className="mr-2 text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus kamar ini?'))return;try{await removeRoom(room.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menghapus kamar','error');}}}>Hapus</button>
                         <select
                           aria-label={`Status kamar ${room.roomNumber}`}
                           value={room.status}
@@ -219,7 +228,7 @@ export default function KamarPage() {
       <ModalDialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Tambah Unit Kamar Baru"
+        title={editId ? "Edit Kamar" : "Tambah Unit Kamar Baru"}
         subtitle="Tambahkan unit kamar baru beserta tarif sewa bulanan."
       >
         <form onSubmit={handleCreateRoom} className="space-y-4">
@@ -229,6 +238,7 @@ export default function KamarPage() {
             </label>
             <select
               required
+              disabled={Boolean(editId)}
               value={propertyId || properties[0]?.id || ''}
               onChange={(e) => setPropertyId(e.target.value)}
               className="w-full h-10 px-3 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-900"
@@ -320,7 +330,7 @@ export default function KamarPage() {
               Batal
             </button>
             <button
-              type="submit"
+              type="submit" disabled={busy}
               className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
               Simpan Kamar

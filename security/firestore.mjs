@@ -46,5 +46,14 @@ test('KosKu rules',async t=>{
  assert.equal((await getDoc(doc(a,'invoices',id))).data().status,'lunas');
  assert.equal((await getDoc(doc(a,'payments',id))).data().amount,invoice.totalAmount);
  });
+ await t.test('CRUD room payload rejects extra id and allows valid create and edit',async()=>{
+ const room={ownerId:'owner-a',propertyId:'property-a',roomNumber:'R-01',floor:1,type:'VIP AC',monthlyPrice:1500000,facilities:'WiFi',status:'kosong',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ const ref=doc(a,'rooms','crud-room');
+ await assertFails(setDoc(ref,{...room,id:'crud-room'}));
+ await assertSucceeds(setDoc(ref,room));
+ await assertSucceeds(updateDoc(ref,{roomNumber:'R-02',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'rooms','crud-room'),{roomNumber:'R-03',updatedAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(ref));
+ });
  }finally{await env.cleanup();}
 });

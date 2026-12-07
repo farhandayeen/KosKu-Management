@@ -20,8 +20,9 @@ const PROPERTY_IMAGES = {
 };
 
 export default function PropertiPage() {
-  const { properties, rooms, addProperty } = useKosKu();
+  const { properties, rooms, addProperty, updateProperty, removeProperty, showToast } = useKosKu();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editId,setEditId]=useState('');
 
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -38,14 +39,15 @@ export default function PropertiPage() {
     }
     setSubmitting(true);
     try {
-      await addProperty({
+      const fields = {
         name: name.trim(),
         address: address.trim(),
         city: city.trim(),
         totalRooms: Math.max(1, Math.min(500, Number(totalRooms) || 1)),
         guardName: guardName.trim(),
         guardPhone: guardPhone.trim(),
-      });
+      };
+      if(editId) await updateProperty(editId,fields); else await addProperty(fields);
       setName('');
       setAddress('');
       setCity('');
@@ -53,7 +55,7 @@ export default function PropertiPage() {
       setGuardName('');
       setGuardPhone('');
       setModalOpen(false);
-    } finally {
+    } catch(err) { showToast(err instanceof Error && !err.message.startsWith('{')?err.message:'Gagal menyimpan properti.','error'); } finally {
       setSubmitting(false);
     }
   };
@@ -66,7 +68,7 @@ export default function PropertiPage() {
         actions={
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {setEditId('');setName('');setAddress('');setCity('');setTotalRooms('10');setGuardName('');setGuardPhone('');setModalOpen(true);}}
             className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -83,7 +85,7 @@ export default function PropertiPage() {
           action={
             <button
               type="button"
-              onClick={() => setModalOpen(true)}
+              onClick={() => {setEditId('');setName('');setAddress('');setCity('');setTotalRooms('10');setGuardName('');setGuardPhone('');setModalOpen(true);}}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
               <Plus className="w-4 h-4" />
@@ -161,6 +163,7 @@ export default function PropertiPage() {
                     </div>
                   </div>
                 </div>
+                <div className="px-5 pb-4 flex gap-4"><button type="button" className="text-blue-900 underline" onClick={()=>{setEditId(prop.id);setName(prop.name);setAddress(prop.address);setCity(prop.city);setTotalRooms(String(prop.totalRooms));setGuardName(prop.guardName);setGuardPhone(prop.guardPhone);setModalOpen(true);}}>Edit Properti</button><button type="button" className="text-red-700 underline" onClick={async()=>{if(!window.confirm('Hapus properti ini?'))return;try{await removeProperty(prop.id);}catch(e){showToast(e instanceof Error?e.message:'Gagal menghapus properti','error');}}}>Hapus</button></div>
               </article>
             );
           })}
@@ -170,7 +173,7 @@ export default function PropertiPage() {
       <ModalDialog
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Tambah Properti Kos Baru"
+        title={editId ? "Edit Properti" : "Tambah Properti Kos Baru"}
         subtitle="Lengkapi informasi lokasi dan penjaga yang bertugas di properti ini."
       >
         <form onSubmit={handleSubmit} className="space-y-4">

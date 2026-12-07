@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -64,7 +65,20 @@ import { invoiceIdentity, normalizePeriod, effectiveInvoiceStatus, todayWita } f
 
 import { sampleDocumentId } from '@/lib/transaction-utils';
 
+function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
+  const { id, ...data } = item;
+  return data;
+}
+type PropertyEdit = Pick<Property, 'name' | 'address' | 'city' | 'totalRooms' | 'guardName' | 'guardPhone'>;
+type RoomEdit = Pick<Room, 'roomNumber' | 'floor' | 'type' | 'monthlyPrice' | 'facilities'>;
+type TenantEdit = Pick<Tenant, 'fullName' | 'phone' | 'nikLast4' | 'occupation' | 'emergencyContact' | 'moveInDate'>;
 interface KosKuContextValue {
+  updateProperty: (id: string, input: PropertyEdit) => Promise<void>;
+  updateRoom: (id: string, input: RoomEdit) => Promise<void>;
+  updateTenant: (id: string, input: TenantEdit) => Promise<void>;
+  removeProperty: (id: string) => Promise<void>;
+  removeRoom: (id: string) => Promise<void>;
+  removeTenant: (id: string) => Promise<void>;
   user: User | null;
   authReady: boolean;
   isLoadingData: boolean;
@@ -516,7 +530,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       if (user) {
         try {
           await setDoc(doc(db, 'rooms', id), {
-            ...newItem,
+            ...withoutId(newItem),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -569,14 +583,12 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
 
       if (user) {
         try {
-          await setDoc(doc(db, 'tenants', id), {
-            ...newItem,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          await updateDoc(doc(db, 'rooms', newItem.roomId), {
-            status: 'terisi',
-            updatedAt: serverTimestamp(),
+          await runTransaction(db, async tx => {
+            const roomRef = doc(db, 'rooms', newItem.roomId);
+            const snapshot = await tx.get(roomRef);
+            if (!snapshot.exists() || snapshot.data().ownerId !== ownerId || snapshot.data().propertyId !== newItem.propertyId || snapshot.data().status !== 'kosong') throw new Error('Kamar tidak tersedia.');
+            tx.set(doc(db, 'tenants', id), { ...withoutId(newItem), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+            tx.update(roomRef, { status: 'terisi', updatedAt: serverTimestamp() });
           });
         } catch (err) {
           handleFirestoreError(err, OperationType.CREATE, `tenants/${id}`);
@@ -601,7 +613,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       if (user) {
         try {
           await setDoc(doc(db, 'contracts', id), {
-            ...newItem,
+            ...withoutId(newItem),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -616,6 +628,53 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
     [showToast, user]
   );
 
+  const updateProperty = async (id: string, input: PropertyEdit) => {
+    if (input.totalRooms < rooms.filter(r => r.propertyId === id).length) throw new Error('Kapasitas tidak boleh lebih kecil dari jumlah kamar terdaftar.');
+    if (user) await updateDoc(doc(db,'properties',id), {...input, updatedAt:serverTimestamp()});
+    setProperties(prev => prev.map(p => p.id === id ? {...p,...input} : p));
+    showToast('Properti berhasil diperbarui.');
+  };
+  const updateRoom = async (id: string, input: RoomEdit) => {
+    const room = rooms.find(r => r.id === id);
+    if (!room) throw new Error('Kamar tidak ditemukan.');
+    if (rooms.some(r => r.id !== id && r.propertyId === room.propertyId && r.roomNumber.trim().toLowerCase() === input.roomNumber.trim().toLowerCase())) throw new Error('Nomor kamar sudah digunakan.');
+    if (user) await updateDoc(doc(db,'rooms',id), {...input, updatedAt:serverTimestamp()});
+    setRooms(prev => prev.map(r => r.id === id ? {...r,...input} : r));
+    showToast('Kamar berhasil diperbarui.');
+  };
+  const updateTenant = async (id: string, input: TenantEdit) => {
+    if (!/^\d{4}$/.test(input.nikLast4)) throw new Error('NIK harus 4 digit.');
+    if (user) await updateDoc(doc(db,'tenants',id), {...input, updatedAt:serverTimestamp()});
+    setTenants(prev => prev.map(t => t.id === id ? {...t,...input} : t));
+    showToast('Penghuni berhasil diperbarui.');
+  };
+  // Query fresh owned records rather than relying on stale UI state.
+  const hasReference = async (name: string, field: string, id: string, local: readonly object[]) => {
+    if (!user) return local.some(item => (item as Record<string, unknown>)[field] === id);
+    const result = await getDocs(query(collection(db,name),where('ownerId','==',user.uid),where(field,'==',id)));
+    return !result.empty;
+  };
+  const removeProperty = async (id: string) => {
+    const refs = [['rooms',rooms],['tenants',tenants],['contracts',contracts],['invoices',invoices],['payments',payments],['expenses',expenses],['guardCash',guardCash],['complaints',complaints],['whatsappLogs',whatsappLogs]] as const;
+    for (const [name,items] of refs) if (await hasReference(name,'propertyId',id,items)) throw new Error('Properti masih memiliki data terkait. Penghapusan dibatalkan.');
+    if (user) await deleteDoc(doc(db,'properties',id));
+    setProperties(prev=>prev.filter(p=>p.id!==id)); showToast('Properti dihapus.');
+  };
+  const removeRoom = async (id: string) => {
+    const refs = [['tenants',tenants],['contracts',contracts],['invoices',invoices],['complaints',complaints]] as const;
+    for (const [name,items] of refs) if (await hasReference(name,'roomId',id,items)) throw new Error('Kamar masih memiliki data terkait.');
+    if (user) await deleteDoc(doc(db,'rooms',id));
+    setRooms(prev=>prev.filter(r=>r.id!==id)); showToast('Kamar dihapus.');
+  };
+  const removeTenant = async (id: string) => {
+    const refs = [['contracts',contracts],['invoices',invoices],['payments',payments],['complaints',complaints],['whatsappLogs',whatsappLogs]] as const;
+    for (const [name,items] of refs) if (await hasReference(name,'tenantId',id,items)) throw new Error('Penghuni memiliki riwayat terkait; tidak dapat dihapus.');
+    const tenant=tenants.find(t=>t.id===id);
+    if (!tenant) throw new Error('Penghuni tidak ditemukan.');
+    if (tenant.status === 'aktif') throw new Error('Penghuni aktif tidak dapat dihapus. Pertahankan riwayat hunian.');
+    if (user) await deleteDoc(doc(db,'tenants',id));
+    setTenants(prev=>prev.filter(t=>t.id!==id)); showToast('Penghuni dihapus.');
+  };
   const generateMonthlyInvoices = useCallback(
     async (period: string, dueDate: string): Promise<number> => {
       const cleanPeriod = clampStr(period, 30);
@@ -983,6 +1042,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         signOut,
         seedDemoToFirestore,
         addProperty,
+        updateProperty, updateRoom, updateTenant, removeProperty, removeRoom, removeTenant,
         addRoom,
         updateRoomStatus,
         addTenant,

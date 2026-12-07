@@ -14,6 +14,8 @@ export default function KontrakPage() {
   const { properties, rooms, tenants, contracts, addContract } = useKosKu();
   const [statusFilter, setStatusFilter] = useState<'semua' | ContractStatus>('semua');
   const [modalOpen, setModalOpen] = useState(false);
+  const [busy,setBusy]=useState(false);
+  const {showToast}=useKosKu();
 
   const [tenantId, setTenantId] = useState('');
   const [billingCycle, setBillingCycle] = useState<ContractBillingCycle>('Bulanan');
@@ -33,6 +35,10 @@ export default function KontrakPage() {
     if (!tenant) return;
     const room = rooms.find((r) => r.id === tenant.roomId);
 
+    if(busy) return;
+    if(endDate <= startDate) {showToast('Tanggal akhir harus setelah tanggal mulai.','error');return;}
+    setBusy(true);
+    try {
     await addContract({
       propertyId: tenant.propertyId,
       roomId: tenant.roomId,
@@ -45,6 +51,7 @@ export default function KontrakPage() {
       status: 'aktif',
     });
 
+    } catch(err){showToast('Gagal menyimpan kontrak. Periksa data dan koneksi.','error');return;}finally{setBusy(false);}
     setModalOpen(false);
   };
 
@@ -251,7 +258,7 @@ export default function KontrakPage() {
               Batal
             </button>
             <button
-              type="submit"
+              type="submit" disabled={busy}
               className="h-10 px-5 text-sm font-semibold text-white bg-[#0B1E3B] hover:bg-blue-900 rounded-lg"
             >
               Simpan Kontrak
