@@ -15,11 +15,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: npm install --no-save --package-lock=false @firebase/rules-unit-testing@6.0.0
+      - run: npm install --no-save --package-lock=true @firebase/rules-unit-testing@6.0.0
+      - name: Generate audit lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --package-lock=true
       - name: Audit production dependencies
-        run: npm audit --omit=dev --json || true
+        id: audit_prod
+        continue-on-error: true
+        run: npm audit --omit=dev --json
       - name: Audit all dependencies
-        run: npm audit --json || true
+        id: audit_all
+        continue-on-error: true
+        run: npm audit --json
       - run: |
           printf '%s\n' '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"host":"127.0.0.1","port":8080},"ui":{"enabled":false}}}' > firebase.ci.json
           npx firebase emulators:exec --config firebase.ci.json --project demo-kosku-security --only firestore "node --test security/firestore.mjs"
+      - name: Audit status gate
+        if: always()
+        run: |
+          echo 'Production audit: ${{ steps.audit_prod.outcome }}'
+          echo 'Full audit: ${{ steps.audit_all.outcome }}'
+          test '${{ steps.audit_prod.outcome }}' = success && test '${{ steps.audit_all.outcome }}' = success
