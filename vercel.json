@@ -1,0 +1,5 @@
+{
+  "framework": "nextjs",
+  "installCommand": "npm install --package-lock=true --no-audit && npm audit --omit=dev && npm audit",
+  "buildCommand": "npm run build"
+}
