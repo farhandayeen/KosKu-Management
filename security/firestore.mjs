@@ -116,5 +116,31 @@ test('KosKu rules',async t=>{
  await t.test('cross-owner CRUD deletion rejected',async()=>{
  for(const [name,id] of [['properties','crud-prop'],['rooms','race-room'],['tenants','race-tenant-a']]) await assertFails(deleteDoc(doc(b,name,id)));
  });
+ await t.test('void invoice keeps original amount and immutable audit; paid and cross-owner cancellation denied',async()=>{
+ const id='invoice-void',ref=doc(a,'invoices',id);
+ await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'invoices',id),invoice);});
+ const cancel={status:'dibatalkan',cancelReason:'Periode salah',cancelledBy:'owner-a',cancelledAt:serverTimestamp(),updatedAt:serverTimestamp()};
+ await assertFails(updateDoc(ref,{status:'dibatalkan',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'invoices',id),{...cancel,cancelledBy:'owner-b'}));
+ await assertFails(updateDoc(inv,cancel));
+ await assertFails(updateDoc(ref,{...cancel,totalAmount:2000000,extraAmount:1000000}));
+ await assertSucceeds(updateDoc(ref,cancel));
+ const saved=(await getDoc(ref)).data();
+ assert.equal(saved.totalAmount,invoice.totalAmount);assert.equal(saved.period,invoice.period);assert.equal(saved.cancelReason,'Periode salah');
+ await assertFails(updateDoc(ref,{cancelReason:'Diubah',updatedAt:serverTimestamp()}));
+ await assertFails(deleteDoc(ref));
+ const batch=writeBatch(a);batch.set(doc(a,'payments',id),{...payment,invoiceId:id});batch.update(ref,{status:'lunas',updatedAt:serverTimestamp()});
+ await assertFails(batch.commit());
+ });
+ await t.test('competing cancellation and settlement commit exactly one',async()=>{
+ const id='invoice-void-race',ref=doc(a,'invoices',id);
+ await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'invoices',id),invoice);});
+ const second=env.authenticatedContext('owner-a',{email_verified:true}).firestore();
+ const cancel=runTransaction(a,async tx=>{const s=await tx.get(ref);if(s.data().status!=='belum_bayar')throw Error('closed');tx.update(ref,{status:'dibatalkan',cancelReason:'Salah periode',cancelledBy:'owner-a',cancelledAt:serverTimestamp(),updatedAt:serverTimestamp()});});
+ const settle=runTransaction(second,async tx=>{const r=doc(second,'invoices',id);const s=await tx.get(r);if(s.data().status!=='belum_bayar')throw Error('closed');tx.set(doc(second,'payments',id),{...payment,invoiceId:id});tx.update(r,{status:'lunas',updatedAt:serverTimestamp()});});
+ const result=await Promise.allSettled([cancel,settle]);
+ assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+ const saved=(await getDoc(ref)).data();assert.ok(['lunas','dibatalkan'].includes(saved.status));
+ });
  }finally{await env.cleanup();}
 });

@@ -102,3 +102,19 @@ test('existing overlapping invoices and ambiguous legacy periods are detected',(
  assert.equal(overlapsBilledCycle(cycle,[cycle]),true);
  assert.equal(overlapsBilledCycle(cycle,[{period:'2027-01-07 / 2027-02-07',dueDate:'2027-01-07'}]),false);
 });
+
+import {activeBillingRows,invoiceRevisionKey,canCancelInvoice} from '../lib/billing-schedule.ts';
+test('voided invoices leave receivables and legacy blocking; replacement identity is stable',()=>{
+ const rows=[{period:'Januari 2027',dueDate:'2027-01-05',status:'dibatalkan'},{period:'Februari 2027',dueDate:'2027-02-05',status:'lunas'}];
+ assert.equal(activeBillingRows(rows).length,1);
+ assert.equal(hasLegacyBilling(activeBillingRows(rows)),true);
+ assert.equal(hasLegacyBilling(activeBillingRows(rows.slice(0,1))),false);
+ assert.equal(invoiceRevisionKey('2027-01-05',rows),'2027-01-05-revision-1');
+ assert.equal(invoiceRevisionKey('2027-02-05',rows),'2027-02-05');
+ assert.equal(canCancelInvoice('lunas',false),false);
+ assert.equal(canCancelInvoice('belum_bayar',true),false);
+ assert.equal(canCancelInvoice('dibatalkan',false),false);
+ assert.equal(canCancelInvoice('jatuh_tempo',false),true);
+ assert.equal(effectiveInvoiceStatus({status:'dibatalkan',dueDate:'2027-01-01'},'2027-02-01'),'dibatalkan');
+ assert.equal(sumOutstanding([{propertyId:'p',status:'dibatalkan',totalAmount:100},{propertyId:'p',status:'belum_bayar',totalAmount:50}]),50);
+});

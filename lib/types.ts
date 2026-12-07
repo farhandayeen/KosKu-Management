@@ -94,7 +94,7 @@ export interface Contract {
   status: ContractStatus;
 }
 
-export type InvoiceStatus = 'belum_bayar' | 'jatuh_tempo' | 'lunas';
+export type InvoiceStatus = 'belum_bayar' | 'jatuh_tempo' | 'lunas' | 'dibatalkan';
 
 export interface Invoice {
   id: string;
@@ -110,6 +110,9 @@ export interface Invoice {
   extraAmount: number;
   totalAmount: number;
   status: InvoiceStatus;
+  cancelReason?: string;
+  cancelledBy?: string;
+  cancelledAt?: { seconds: number; nanoseconds: number };
 }
 
 export type PaymentMethod = 'Transfer BCA' | 'Transfer Mandiri' | 'QRIS' | 'Tunai Penjaga';

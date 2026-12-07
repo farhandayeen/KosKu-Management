@@ -118,7 +118,7 @@ service cloud.firestore {
         && data.extraAmount is number && data.extraAmount >= 0 && data.extraAmount <= 50000000
         && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 150000000
         && data.totalAmount == data.roomAmount + data.extraAmount
-        && data.status in ['belum_bayar', 'jatuh_tempo', 'lunas']
+        && data.status in ['belum_bayar', 'jatuh_tempo', 'lunas', 'dibatalkan']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -305,27 +305,33 @@ service cloud.firestore {
         && incoming().keys().hasAll(['ownerId', 'propertyId', 'roomId', 'tenantId', 'contractId', 'invoiceNumber', 'period', 'dueDate', 'roomAmount', 'extraAmount', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['ownerId', 'propertyId', 'roomId', 'tenantId', 'contractId', 'invoiceNumber', 'period', 'dueDate', 'roomAmount', 'extraAmount', 'totalAmount', 'status', 'createdAt', 'updatedAt'])
         && isValidInvoice(incoming())
-        && incoming().status != 'lunas'
+        && incoming().status in ['belum_bayar', 'jatuh_tempo']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && ownsProperty(incoming().propertyId);
       allow update: if isValidId(invoiceId)
         && isVerifiedUser()
         && existing().ownerId == request.auth.uid
-        && existing().status != 'lunas'
+        && existing().status in ['belum_bayar', 'jatuh_tempo']
         && isValidInvoice(incoming())
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['dueDate', 'extraAmount', 'totalAmount', 'status', 'updatedAt'])
-        && (incoming().status != 'lunas' || (
-          incoming().totalAmount == existing().totalAmount
-          && !exists(/databases/$(database)/documents/payments/$(invoiceId))
-          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.invoiceId == invoiceId
-          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.ownerId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.amount == incoming().totalAmount
-        ));
-      allow delete: if isValidId(invoiceId) && isVerifiedUser() && existing().ownerId == request.auth.uid && existing().status != 'lunas';
+        && (
+          (incoming().status == 'dibatalkan'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status','cancelReason','cancelledBy','cancelledAt','updatedAt'])
+            && incoming().cancelReason is string && incoming().cancelReason.size() >= 5 && incoming().cancelReason.size() <= 200
+            && incoming().cancelledBy == request.auth.uid && incoming().cancelledAt == request.time
+            && !exists(/databases/$(database)/documents/payments/$(invoiceId))
+            && !existsAfter(/databases/$(database)/documents/payments/$(invoiceId)))
+          || (incoming().status == 'lunas'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status','updatedAt'])
+            && !exists(/databases/$(database)/documents/payments/$(invoiceId))
+            && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.invoiceId == invoiceId
+            && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/payments/$(invoiceId)).data.amount == incoming().totalAmount)
+        );
+      allow delete: if false;
     }
 
     match /payments/{paymentId} {
@@ -340,7 +346,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && ownsProperty(incoming().propertyId)
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.ownerId == request.auth.uid
-        && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.status != 'lunas'
+        && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.status in ['belum_bayar', 'jatuh_tempo']
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.propertyId == incoming().propertyId
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.tenantId == incoming().tenantId
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.totalAmount == incoming().amount

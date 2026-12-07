@@ -67,7 +67,7 @@ import { invoiceIdentity, effectiveInvoiceStatus, todayWita } from '@/lib/transa
 import { sampleDocumentId } from '@/lib/transaction-utils';
 
 import { hasActiveContract } from '@/lib/crud-utils';
-import { validateContractDates, dueCycles, hasLegacyBilling, overlapsBilledCycle } from '@/lib/billing-schedule';
+import { validateContractDates, dueCycles, hasLegacyBilling, overlapsBilledCycle, activeBillingRows, invoiceRevisionKey, canCancelInvoice } from '@/lib/billing-schedule';
 function withoutId<T extends { id: string }>(item: T): Omit<T, 'id'> {
   const { id, ...data } = item;
   return data;
@@ -97,6 +97,8 @@ interface KosKuContextValue {
   tenants: Tenant[];
   contracts: Contract[];
   invoices: Invoice[];
+  cancelledInvoices: Invoice[];
+  cancelInvoice: (id:string, reason:string)=>Promise<void>;
   payments: Payment[];
   expenses: Expense[];
   guardCash: GuardCashTx[];
@@ -786,8 +788,8 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       const today=todayWita();
       let created=0,review=0;
       const demoCreated:Invoice[]=[];
-      const buildInvoice=async(c:Contract,cycle:ReturnType<typeof dueCycles>[number]):Promise<Invoice>=>{
-        const suffix=await invoiceIdentity(ownerId,c.id,cycle.dueDate);
+      const buildInvoice=async(c:Contract,cycle:ReturnType<typeof dueCycles>[number],history:Invoice[]):Promise<Invoice>=>{
+        const suffix=await invoiceIdentity(ownerId,c.id,invoiceRevisionKey(cycle.dueDate,history));
         return {id:'inv-'+suffix,ownerId,propertyId:c.propertyId,roomId:c.roomId,tenantId:c.tenantId,contractId:c.id,invoiceNumber:'INV/'+cycle.dueDate.slice(0,4)+'/'+suffix,period:cycle.period,dueDate:cycle.dueDate,roomAmount:cycle.amount,extraAmount:0,totalAmount:cycle.amount,status:'belum_bayar'};
       };
       try{
@@ -802,7 +804,8 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
               const tenant=await tx.get(doc(db,'tenants',contract.tenantId));
               if(!tenant.exists()||tenant.data().ownerId!==ownerId||tenant.data().status!=='aktif'||tenant.data().roomId!==contract.roomId||tenant.data().propertyId!==contract.propertyId)return {count:0,review:true};
               const history=await getDocsFromServer(query(collection(db,'invoices'),where('ownerId','==',ownerId),where('contractId','==',contract.id)));
-              const rows=history.docs.map(d=>d.data() as Invoice);
+              const allRows=history.docs.map(d=>({...d.data(),id:d.id} as Invoice));
+              const rows=activeBillingRows(allRows);
               if(hasLegacyBilling(rows))return {count:0,review:true};
               try{validateContractDates(contract.startDate,contract.endDate,tenant.data().moveInDate,contract.billingCycle);}catch{return {count:0,review:true};}
               const cycles=dueCycles(contract,tenant.data().moveInDate,today).filter(c=>!overlapsBilledCycle(c,rows));
@@ -810,7 +813,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
               // Shared contract lock serializes generation, editing, checkout and deletion.
               tx.update(ref,{updatedAt:serverTimestamp()});
               for(const cycle of cycles){
-                const inv=await buildInvoice(contract,cycle);
+                const inv=await buildInvoice(contract,cycle,allRows);
                 tx.set(doc(db,'invoices',inv.id),{...withoutId(inv),createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
               }
               return {count:cycles.length,review:false};
@@ -818,12 +821,13 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
             created+=result.count;if(result.review)review++;
           }else{
             const tenant=tenants.find(t=>t.id===candidate.tenantId&&t.status==='aktif'&&t.roomId===candidate.roomId&&t.propertyId===candidate.propertyId);
-            const rows=[...invoices,...demoCreated].filter(i=>i.contractId===candidate.id);
+            const allRows=[...invoices,...demoCreated].filter(i=>i.contractId===candidate.id);
+            const rows=activeBillingRows(allRows);
             if(!tenant||hasLegacyBilling(rows)){review++;continue;}
             try{validateContractDates(candidate.startDate,candidate.endDate,tenant.moveInDate,candidate.billingCycle);}catch{review++;continue;}
             for(const cycle of dueCycles(candidate,tenant.moveInDate,today)){
               if(overlapsBilledCycle(cycle,rows))continue;
-              demoCreated.push(await buildInvoice(candidate,cycle));created++;
+              demoCreated.push(await buildInvoice(candidate,cycle,allRows));created++;
             }
           }
         }
@@ -838,6 +842,27 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       return created;
     },[contracts,tenants,invoices,showToast,user,loadUserFirestoreData]
   );
+
+  const cancelInvoice=async(id:string,reason:string)=>{
+    const clean=reason.trim();
+    if(clean.length<5||clean.length>200)throw new Error('Alasan pembatalan harus 5-200 karakter.');
+    if(process.env.NEXT_PUBLIC_APP_ENV!=='staging')throw new Error('Pembatalan hanya tersedia di staging.');
+    if(user){
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,'invoices',id),snap=await tx.get(ref);
+        if(!snap.exists()||snap.data().ownerId!==user.uid)throw new Error('Tagihan tidak ditemukan.');
+        const history=await getDocsFromServer(query(collection(db,'payments'),where('ownerId','==',user.uid),where('invoiceId','==',id)));
+        if(!canCancelInvoice(snap.data().status,!history.empty))throw new Error('Tagihan lunas, dibatalkan atau memiliki pembayaran tidak dapat dibatalkan.');
+        tx.update(ref,{status:'dibatalkan',cancelReason:clean,cancelledBy:user.uid,cancelledAt:serverTimestamp(),updatedAt:serverTimestamp()});
+      });
+      await loadUserFirestoreData(user);
+    }else{
+      const invoice=invoices.find(i=>i.id===id);
+      if(!invoice||!canCancelInvoice(invoice.status,payments.some(p=>p.invoiceId===id)))throw new Error('Tagihan tidak dapat dibatalkan.');
+      setInvoices(prev=>prev.map(i=>i.id===id?{...i,status:'dibatalkan',cancelReason:clean,cancelledBy:DEMO_OWNER_ID,cancelledAt:{seconds:Math.floor(Date.now()/1000),nanoseconds:0}}:i));
+    }
+    showToast('Tagihan dibatalkan; riwayat asli tetap tersimpan.');
+  };
 
   const recordPayment = useCallback(
     async (
@@ -873,7 +898,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         notes: `Penerimaan tunai tagihan ${invoice.invoiceNumber}`,
       } : null;
       try {
-        if (invoice.status === 'lunas' || payments.some(p => p.invoiceId === invoice.id)) {
+        if (!canCancelInvoice(invoice.status,payments.some(p => p.invoiceId === invoice.id))) {
           throw new Error('Tagihan sudah dibayar.');
         }
         if (method === 'Tunai Penjaga' && !cashTx) throw new Error('Nama penjaga wajib diisi.');
@@ -884,7 +909,7 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
             const current = snapshot.data();
             if (!current) throw new Error('Tagihan tidak ditemukan di Firestore. Muat ulang halaman.');
             if (current.ownerId !== user.uid) throw new Error('Tagihan bukan milik akun aktif.');
-            if (current.status === 'lunas') throw new Error('Tagihan sudah lunas di Firestore. Muat ulang halaman.');
+            if (!canCancelInvoice(current.status,false)) throw new Error('Tagihan telah lunas atau dibatalkan. Muat ulang halaman.');
             if (current.totalAmount !== payment.amount) throw new Error('Nominal tagihan berbeda dari Firestore. Muat ulang halaman.');
             if (current.propertyId !== payment.propertyId) throw new Error('Referensi properti tagihan berbeda. Muat ulang halaman.');
             if (current.tenantId !== payment.tenantId) throw new Error('Referensi penghuni tagihan berbeda. Muat ulang halaman.');
@@ -1134,7 +1159,9 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         rooms,
         tenants,
         contracts,
-        invoices: invoices.map(inv => ({ ...inv, status: effectiveInvoiceStatus(inv, todayWita()) })),
+        invoices: activeBillingRows(invoices).map(inv => ({ ...inv, status: effectiveInvoiceStatus(inv, todayWita()) })),
+        cancelledInvoices: invoices.filter(inv=>inv.status==='dibatalkan'),
+        cancelInvoice,
         payments,
         expenses,
         guardCash,

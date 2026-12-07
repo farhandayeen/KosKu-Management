@@ -31,3 +31,10 @@ export function hasLegacyBilling(rows:readonly {period:string;dueDate:string}[])
 export function overlapsBilledCycle(cycle:ScheduledCycle,rows:readonly {period:string;dueDate:string}[]):boolean{
  return rows.some(r=>{const [start,end]=r.period.split(' / ');return validDate(start)&&validDate(end)&&start<cycle.endDate&&cycle.dueDate<end;});
 }
+
+export function activeBillingRows<T extends {status:string}>(rows:readonly T[]):T[]{return rows.filter(r=>r.status!=='dibatalkan');}
+export function invoiceRevisionKey(dueDate:string,rows:readonly {dueDate:string;status:string}[]):string{
+ const revision=rows.filter(r=>r.status==='dibatalkan'&&r.dueDate===dueDate).length;
+ return revision?dueDate+'-revision-'+revision:dueDate;
+}
+export function canCancelInvoice(status:string,hasPayment:boolean):boolean{return (status==='belum_bayar'||status==='jatuh_tempo')&&!hasPayment;}

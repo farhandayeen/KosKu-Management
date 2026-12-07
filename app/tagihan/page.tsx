@@ -22,6 +22,7 @@ import {
 import { Invoice, InvoiceStatus, PaymentMethod } from '@/lib/types';
 
 import { todayWita } from '@/lib/transaction-utils';
+import { hasLegacyBilling, canCancelInvoice } from '@/lib/billing-schedule';
 
 export default function TagihanPage() {
   const {
@@ -29,6 +30,7 @@ export default function TagihanPage() {
     rooms,
     tenants,
     invoices,
+    cancelledInvoices, cancelInvoice, showToast,
     payments,
     generateMonthlyInvoices,
     recordPayment,
@@ -38,6 +40,15 @@ export default function TagihanPage() {
   const [propertyFilter, setPropertyFilter] = useState('semua');
 
   const [genModalOpen, setGenModalOpen] = useState(false);
+  const [cancelTarget,setCancelTarget]=useState<Invoice|null>(null);
+  const [cancelReason,setCancelReason]=useState('');
+  const [cancelBusy,setCancelBusy]=useState(false);
+  const [legacyOnly,setLegacyOnly]=useState(false);
+  const allInvoices=useMemo(()=>[...invoices,...cancelledInvoices],[invoices,cancelledInvoices]);
+  const legacyCount=invoices.filter(i=>hasLegacyBilling([i])).length;
+  const canCancel=(i:Invoice)=>process.env.NEXT_PUBLIC_APP_ENV==='staging'&&canCancelInvoice(i.status,payments.some(p=>p.invoiceId===i.id));
+  const openCancel=(i:Invoice)=>{setCancelReason('');setCancelTarget(i);};
+  const submitCancel=async(e:React.FormEvent)=>{e.preventDefault();if(!cancelTarget||cancelBusy)return;setCancelBusy(true);try{await cancelInvoice(cancelTarget.id,cancelReason);setCancelTarget(null);}catch(err){showToast(err instanceof Error?err.message:'Pembatalan gagal.','error');}finally{setCancelBusy(false);}};
   const [generating,setGenerating]=useState(false);
   const generatingRef=React.useRef(false);
 
@@ -50,12 +61,13 @@ export default function TagihanPage() {
   const [payNotes, setPayNotes] = useState('');
 
   const filteredInvoices = useMemo(() => {
-    return invoices.filter((inv) => {
+    return allInvoices.filter((inv) => {
+      if(legacyOnly&&(inv.status==='dibatalkan'||!hasLegacyBilling([inv])))return false;
       if (statusFilter !== 'semua' && inv.status !== statusFilter) return false;
       if (propertyFilter !== 'semua' && inv.propertyId !== propertyFilter) return false;
       return true;
     });
-  }, [invoices, statusFilter, propertyFilter]);
+  }, [allInvoices, statusFilter, propertyFilter,legacyOnly]);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,6 +133,7 @@ export default function TagihanPage() {
               { value: 'belum_bayar', label: 'Belum Bayar' },
               { value: 'jatuh_tempo', label: 'Jatuh Tempo' },
               { value: 'lunas', label: 'Lunas' },
+              { value: 'dibatalkan', label: 'Dibatalkan' },
             ] as const
           ).map((tab) => (
             <button
@@ -153,6 +166,7 @@ export default function TagihanPage() {
         </select>
       </div>
 
+      {legacyCount>0 && <div className="p-3 border border-amber-200 rounded-lg text-sm text-amber-900 bg-amber-50"><p>{legacyCount} tagihan lama perlu ditinjau. Tagihan baru untuk kontrak terkait ditahan sampai periode dapat dipastikan. Tagihan lunas tidak boleh dibatalkan.</p><button type="button" className="underline mt-1" onClick={()=>{setLegacyOnly(v=>!v);setStatusFilter('semua');}}>{legacyOnly?'Tampilkan semua':'Tinjau tagihan lama'}</button></div>}
       {filteredInvoices.length === 0 ? (
         <EmptyState
           icon={ReceiptText}
@@ -171,14 +185,15 @@ export default function TagihanPage() {
               return <article key={inv.id} className="p-4 space-y-3">
                 <div className="flex flex-wrap justify-between gap-2">
                   <span className="text-xs text-slate-500">{inv.invoiceNumber}</span>
-                  {inv.status === 'lunas' ? <StatusText label="Lunas" tone="success" /> : inv.status === 'jatuh_tempo' ? <StatusText label="Jatuh Tempo" tone="danger" /> : <StatusText label="Belum Bayar" tone="warning" />}
+                  {inv.status === 'dibatalkan' ? <StatusText label="Dibatalkan" tone="neutral"/> : inv.status === 'lunas' ? <StatusText label="Lunas" tone="success" /> : inv.status === 'jatuh_tempo' ? <StatusText label="Jatuh Tempo" tone="danger" /> : <StatusText label="Belum Bayar" tone="warning" />}
                 </div>
                 <div><p className="font-semibold">{tenant?.fullName || '-'}</p><p className="text-sm text-slate-500">{prop?.name || '-'} · Kamar {room?.roomNumber || '-'}</p></div>
                 <div className="text-sm text-slate-600">{inv.period} · Jatuh tempo {formatTanggalIndo(inv.dueDate)}</div>
                 <p className="text-lg font-semibold">{formatRupiah(inv.totalAmount)}</p>
                 {inv.extraAmount > 0 && <p className="text-xs text-slate-500">Tambahan {formatRupiah(inv.extraAmount)}</p>}
                 <div className="flex flex-wrap gap-3 items-center">
-                  {inv.status === 'lunas' ? (linkedPay ? <Link className="text-sm font-semibold text-blue-900" href={`/kwitansi?receipt=${encodeURIComponent(linkedPay.receiptNumber)}`}>Kwitansi</Link> : <span className="text-xs text-amber-700">Pembayaran belum tercatat</span>) : <>
+                  {inv.status==='dibatalkan' ? <span className="text-xs text-slate-500">Alasan: {inv.cancelReason} · {inv.cancelledAt?formatTanggalIndo(new Date(inv.cancelledAt.seconds*1000).toISOString().slice(0,10)):'-'}</span> : inv.status === 'lunas' ? (linkedPay ? <Link className="text-sm font-semibold text-blue-900" href={`/kwitansi?receipt=${encodeURIComponent(linkedPay.receiptNumber)}`}>Kwitansi</Link> : <span className="text-xs text-amber-700">Pembayaran belum tercatat</span>) : <>
+                    {canCancel(inv)&&<button type="button" className="text-sm text-red-700 underline" onClick={()=>openCancel(inv)}>Koreksi / Batalkan</button>}
                     <button type="button" onClick={() => openPayModal(inv)} className="px-4 py-2 rounded-lg bg-[#0B1E3B] text-white text-sm font-semibold">Catat Bayar</button>
                     {tenant?.phone && <a href={buildWhatsappHref(tenant.phone, waMessage)} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-emerald-700">WhatsApp</a>}
                   </>}
@@ -227,7 +242,7 @@ export default function TagihanPage() {
                         {formatTanggalIndo(inv.dueDate)}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {inv.status === 'lunas' ? (
+                        {inv.status==='dibatalkan' ? <StatusText label="Dibatalkan" tone="neutral"/> : inv.status === 'lunas' ? (
                           <StatusText label="Lunas" tone="success" />
                         ) : inv.status === 'jatuh_tempo' ? (
                           <StatusText label="Jatuh Tempo" tone="danger" />
@@ -246,7 +261,7 @@ export default function TagihanPage() {
                         )}
                       </td>
                       <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                        {inv.status === 'lunas' ? (
+                        {inv.status==='dibatalkan' ? <span className="text-xs text-slate-500 whitespace-normal">Alasan: {inv.cancelReason} · {inv.cancelledAt?formatTanggalIndo(new Date(inv.cancelledAt.seconds*1000).toISOString().slice(0,10)):'-'}</span> : inv.status === 'lunas' ? (
                           <Link
                             href={
                               linkedPay
@@ -260,6 +275,7 @@ export default function TagihanPage() {
                           </Link>
                         ) : (
                           <div className="inline-flex items-center gap-3">
+                            {canCancel(inv)&&<button type="button" className="text-xs text-red-700 underline" onClick={()=>openCancel(inv)}>Koreksi / Batalkan</button>}
                             {tenant?.phone && (
                               <a
                                 href={buildWhatsappHref(tenant.phone, waMessage)}
@@ -323,6 +339,14 @@ export default function TagihanPage() {
         </form>
       </ModalDialog>
 
+      <ModalDialog open={Boolean(cancelTarget)} onClose={()=>{if(!cancelBusy)setCancelTarget(null);}} title="Koreksi / Batalkan Tagihan" subtitle={cancelTarget?cancelTarget.invoiceNumber:undefined}>
+        <form onSubmit={submitCancel} className="space-y-3">
+          <p className="text-sm text-slate-600">Tagihan asli tetap tersimpan dan dikeluarkan dari piutang. Jika kontrak masih valid, gunakan Periksa &amp; Terbitkan Tagihan untuk membuat tagihan pengganti sesuai jadwal.</p>
+          <label className="block text-xs font-semibold">Alasan pembatalan (wajib)</label>
+          <textarea required minLength={5} maxLength={200} value={cancelReason} onChange={e=>setCancelReason(e.target.value)} className="w-full border rounded-lg p-2" />
+          <button type="submit" disabled={cancelBusy} className="w-full bg-red-700 text-white rounded-lg p-2">{cancelBusy?'Memproses...':'Konfirmasi Pembatalan'}</button>
+        </form>
+      </ModalDialog>
       {/* Record Payment Modal */}
       <ModalDialog
         open={Boolean(payingInvoice)}
