@@ -283,7 +283,16 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
       showToast('Berhasil masuk dengan akun Google Anda.', 'success');
     } catch (err) {
       const rawCode = typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
-      const code = /^auth\/[a-z-]+$/.test(rawCode) ? rawCode : 'auth/unknown';
+      const rawMessage = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      const embeddedCode = rawMessage.match(/\bauth\/[a-z0-9-]+\b/i)?.[0];
+      const code = /^auth\/[a-z0-9-]+$/i.test(rawCode) ? rawCode : embeddedCode || 'auth/unknown';
+      const diagnostic = /API_KEY_INVALID|API key not valid|invalid.api.key/i.test(rawMessage) ? 'API key ditolak' :
+        /API_KEY_SERVICE_BLOCKED|API_KEY_HTTP_REFERRER_BLOCKED|PERMISSION_DENIED/i.test(rawMessage) ? 'Pembatasan API atau izin' :
+        /CONFIGURATION_NOT_FOUND|OPERATION_NOT_ALLOWED/i.test(rawMessage) ? 'Konfigurasi Authentication' :
+        /popup|window\.open/i.test(rawMessage) ? 'Jendela autentikasi' :
+        /network|fetch|offline/i.test(rawMessage) ? 'Koneksi jaringan' :
+        /storage|cookie/i.test(rawMessage) ? 'Penyimpanan browser' :
+        err instanceof TypeError ? 'TypeError' : err instanceof Error ? 'Error tanpa kode Firebase' : 'Exception nonstandar';
       const messages: Record<string, string> = {
         'auth/popup-blocked': 'Pop-up Google diblokir. Buka Staging di Chrome dan izinkan pop-up untuk situs ini.',
         'auth/popup-closed-by-user': 'Jendela login Google ditutup sebelum selesai.',
@@ -294,8 +303,8 @@ export function KosKuProvider({ children }: { children: React.ReactNode }) {
         'auth/network-request-failed': 'Koneksi autentikasi gagal. Periksa jaringan dan browser.',
         'auth/web-storage-unsupported': 'Browser membatasi penyimpanan yang diperlukan untuk login.',
       };
-      console.warn('Staging Google sign-in:', code);
-      showToast((messages[code] || 'Login Google gagal.') + ' (' + code + ')', 'error');
+      console.warn('Staging Google sign-in:', code, diagnostic);
+      showToast((messages[code] || 'Login Google gagal: ' + diagnostic + '.') + ' (' + code + ')', 'error');
     }
   }, [showToast]);
 
